@@ -1,0 +1,41 @@
+# Temporary, local reference, and scratch files (never commit)
+scratch/
+tmp/
+temp/
+*.tmp
+*.bak
+*.local
+*.local.*
+
+# Secrets and private machine bindings
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+*.age
+host.toml
+secrets.toml
+auth.json
+trust.json
+
+# Python / uv / test / build outputs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
