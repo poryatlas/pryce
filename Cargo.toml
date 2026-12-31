@@ -1,0 +1,8 @@
+[package]
+name = "pryce"
+version = "0.1.0-dev"
+edition = "2024"
+description = "A minimalist configuration and asset hub for personal AI developer environments"
+repository = "https://github.com/poryatlas/pryce"
+license = "MIT"
+publish = false

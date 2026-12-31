@@ -4,7 +4,9 @@
 
 ## Shipped
 
-No public release yet. The repository contains the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork, configuration examples, the Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md), and a [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md). The Rust CLI, starter packaging, CI and live acceptance runs are pending.
+No tagged release yet. The [development build](../README.md#try-the-development-build) supports `--help` and `--version`. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
+
+The Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md) work with the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) independently of the binary. Profile commands, host launchers, starter packaging and live acceptance runs remain open.
 
 ## Platform strategy
 
@@ -21,7 +23,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | Next |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1 in progress |
 | v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
@@ -33,7 +35,8 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 
 #### M1.1 · Launch a single native Profile
 
-- Scaffold the crate and four commands, a native Pi Profile, external executable lookup, launcher and locator. Deliver the [configuration guide](CONFIG.md) alongside the first working example.
+- [x] Initialize the Rust crate, help, version reporting, CLI tests and Linux CI with a production line limit.
+- [ ] Implement the four commands for a native Pi Profile, external executable lookup, launcher and locator. Run the [configuration guide](CONFIG.md) against the first working example.
 - Exercise custom config, data, tool and bin directories together. Launch by name and absolute path with no shell initialization or Pryce environment variables. Fail clearly on a missing locator, wrong owner or absent binary.
 - Compare argv, cwd, stdio and exit status with a fake host. Verify real Pi discovery and a fresh T3 Code RPC thread. Preserve the native root on clean, including after an interrupted first apply.
 

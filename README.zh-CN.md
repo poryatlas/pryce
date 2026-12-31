@@ -28,11 +28,25 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · 卡吉雪夜石台上，坐轮椅的古柳老人靛蓝木刻剪影持杖驱动三具半透明冰雕（姐姐蓝与弟弟银追逐蹦跳的信使鸟冰雕），身旁卧着冰霜换色小山猪">
 </p>
 
-> **M1 开发前** — 已有设计文档、配置示例、两份 Markdown Skill 和 T3 Code 操作指南，尚无 Rust 可执行文件或公开版本。
+> **M1.1 开发中** — Rust 开发版可以查看帮助和版本。两份 Markdown Skill 和 T3 Code 操作指南可直接使用。Profile 管理命令和宿主启动入口仍在规划中，尚未发布正式版本。
 
 Pryce 的目标是让终端和 T3 Code 使用同一套 Agent 配置。一个 **Profile** 代表一个独立身份，例如 `pi-work`。两个项目可以共享它的登录态，同时使用各自的模型和资源，具体取决于宿主支持的能力。
 
-## 管理范围
+## 试用开发版
+
+在 Linux 或 WSL2 上准备好 Git 和包含 Cargo 的稳定版 Rust（支持 2024 版次）。无需安装宿主或配置凭据。
+
+```sh
+git clone https://github.com/poryatlas/pryce.git
+cd pryce
+cargo run --locked -- --version
+cargo run --locked -- --help
+cargo test --locked
+```
+
+预期看到 `pryce 0.1.0-dev`、简短的使用说明和通过的 CLI 测试。不带参数运行也会显示帮助。这些检查不会修改 Agent 设置。
+
+## 规划中的管理范围
 
 - **Profile** — `apply` 时编译配置。目录默认遵循平台惯例，也可通过 `--config-dir` 或 `PRYCE_CONFIG_DIR` 指定。启动入口无需加载 Shell 配置就能找到编译产物。宿主程序独立安装。
 - **共享设置** — 仓库维护通用的 Skills、Rules、Prompts 和 Playbooks。`init --starter` 释放可离线使用的静态资源，在 `config.toml` 中编辑加载名录，本机例外单独维护。
@@ -56,7 +70,7 @@ pi-work
 
 详见[多 Provider 配置示例](docs/T3_CODE.md)。按 M1 设计，受管 Pi 实例的 **Command** 指向 T3 服务器上 `pi-work` 的绝对路径，即可通过启动入口获得共享变量，无需在 T3 重复填写。其他独立 Provider 只用这些值做检查对照。
 
-## 安全、备份与恢复
+## 规划中的安全、备份与恢复
 
 - 使用 `apply --dry-run` 预览。每个 Profile 在 `<data_dir>/compiled/backups/last/<profile>/` 保留上一代托管内容。用 `pryce apply pi-work --restore --dry-run` 预览恢复，去掉 `--dry-run` 后执行。
 - `clean` 仅移除仍与登记信息匹配的启动入口和可再生产物，保留宿主运行根、登录态、会话、用户偏好、备份和源配置。

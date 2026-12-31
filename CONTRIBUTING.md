@@ -4,11 +4,15 @@ Read [docs/DESIGN.md](docs/DESIGN.md) and [docs/ROADMAP.md](docs/ROADMAP.md) fir
 
 ## Set up a development environment
 
-Pryce targets a single standalone Rust binary (Linux, WSL2, macOS, and Windows). During the current pre-M1 documentation and visual baseline phase, offline checks require only Git and Node.js 20+. Once M1 initializes `Cargo.toml`, development will require Rust (`rustc` / `cargo` stable, edition 2024).
+Start on Linux or WSL2 with Git, stable Rust (edition 2024), Cargo, rustfmt and Clippy. The [CLI entry point](src/main.rs) and [integration tests](tests/cli.rs) need no host binaries or credentials. Node.js 20+ is only needed for the optional documentation checker.
 
 ```sh
 git status --short
 git diff --check
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo run --locked -- --version
 ```
 
 When the Pory Atlas profile repository is checked out alongside this workspace, run its offline documentation checker against Pryce:
@@ -26,9 +30,9 @@ Expected result: `检查通过，README.md ↔ README.zh-CN.md，已核对七份
 | Documentation or README updates | Run `check-project.mjs . --docs --icon assets/icon.svg --width 72` and scan tracked files for machine-local paths or secrets | Both READMEs agree on prerequisites, status, links, and recovery notes; zero broken relative links or leaked local paths |
 | Configuration and Playbooks | Parse the TOML blocks in [Configuration](docs/CONFIG.md) and [T3 Code](docs/T3_CODE.md). Verify references and compare the [Playbook](library/playbooks/orchestrators/t3-code.md) with its local example. | Aliases resolve to the intended accounts. An audit writes nothing. The default Playbook selects no targets. |
 | Artwork, icons, or banner updates | Verify `viewBox="0 0 256 256"`, `<title>Pryce · ...</title>`, zero scripts/external refs in SVGs, exact `2172 × 724` (3:1) PNGs, and inspect light/dark themes at 52/24/16 px | All emblems and banners pass Pory Atlas invariants and match [docs/ART.md](docs/ART.md) and [docs/credits.md](docs/credits.md) |
-| Rust P0 core & host adapters *(starting in M1)* | Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and verify P0 `src/` stays `<= 5,000` LOC | All offline unit/integration tests pass; live host smoke tests are reported separately from offline tests |
+| Rust P0 core and host adapters | Run the Cargo checks above and verify P0 `src/` stays within 5,000 lines | Offline tests pass. Report live host smoke tests separately. |
 
-From the first Rust commit, run the P0 production line count in Linux CI. Include shared code and all platform-specific P0 modules. Exclude tests, docs, passive assets and isolated optional observation. Report both the 4,000-line target and the 5,000-line ceiling. Test builds with and without `observe` when it lands.
+[Linux CI](.github/workflows/ci.yml) counts physical lines in all Rust files under `src/`, including platform-specific modules. The target is 4,000 lines and the ceiling is 5,000. Keep tests in `tests/`. When optional observation lands, isolate it from the P0 count and test both feature configurations.
 
 For a new commercial agent or surrounding tool, use the [Playbook template](docs/SKILLS.md#playbook-template) and its [acceptance checks](docs/SKILLS.md#acceptance-for-each-playbook). Add one tool-specific Markdown file under `library/playbooks/`. Keep shared behavior in [env-audit](library/skills/env-audit/SKILL.md) and [configure-env](library/skills/configure-env/SKILL.md).
 

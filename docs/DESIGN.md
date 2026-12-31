@@ -2,7 +2,7 @@
 
 [Getting started](../README.md) · [Configuration](CONFIG.md) · [T3 Code](T3_CODE.md) · [Roadmap](ROADMAP.md) · [Artwork](ART.md) · [Predecessor lessons](LESSONS_AND_HARVEST.md)
 
-**Status** — Pre-M1 design. The examples and acceptance criteria describe intended behavior. The Rust CLI and live host tests are still pending.
+**Status** — M1.1 is in progress. The [development build](../README.md#try-the-development-build) shows help and version information. Profile management, host launchers and live acceptance tests are pending. The examples below describe the planned interface.
 
 ## 1. Scope and Acceptance Criteria
 

@@ -1,6 +1,6 @@
 # Configuring Pryce
 
-This guide describes the [planned M1 interface](ROADMAP.md). No Pryce executable has shipped. The optional `omp` example targets M2.
+This guide describes the [planned M1 interface](ROADMAP.md). The [development build](../README.md#try-the-development-build) only shows help and version information. It cannot run the Profile commands below yet. The optional `omp` example targets M2.
 
 ## Start with one native Profile
 

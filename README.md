@@ -28,9 +28,23 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **Pre-M1** — The design, examples, two Markdown Skills and a T3 Code Playbook are available. There is no Rust executable or public release yet.
+> **M1.1 in progress** — The Rust development build shows help and version information. Two Markdown Skills and the T3 Code Playbook are usable today. Profile commands and host launchers are still planned. No release has been published.
 
 Pryce is designed to launch the same agent configuration from a terminal or T3 Code. A **Profile** names one isolated identity, such as `pi-work`. Two projects can share that login while using different supported models and resources.
+
+## Try the development build
+
+On Linux or WSL2, use Git and stable Rust with Cargo (edition 2024). No host installation or credentials are needed.
+
+```sh
+git clone https://github.com/poryatlas/pryce.git
+cd pryce
+cargo run --locked -- --version
+cargo run --locked -- --help
+cargo test --locked
+```
+
+Expect `pryce 0.1.0-dev`, a short usage message and passing CLI tests. Running without arguments also shows help. These checks leave your agent settings untouched.
 
 ## What Pryce will manage
 
@@ -56,7 +70,7 @@ Use the [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) with the 
 
 See the [multi-provider example](docs/T3_CODE.md). In M1, a managed Pi instance can use the absolute `pi-work` launcher path on the T3 server and receive shared Profile variables without duplicating them in T3. Independent providers use those values as a reference only.
 
-## Safety, backup and recovery
+## Planned safety, backup and recovery
 
 - Preview with `apply --dry-run`. Each Profile keeps one previous managed snapshot in `<data_dir>/compiled/backups/last/<profile>/`. Preview recovery with `pryce apply pi-work --restore --dry-run`, then omit `--dry-run` to restore.
 - `clean` removes only matching, tracked launchers and regenerable outputs. Keep native roots, logins, sessions, user preferences, backups and source configuration intact.

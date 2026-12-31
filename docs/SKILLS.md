@@ -2,7 +2,7 @@
 
 [Design](DESIGN.md#8-playbooks-and-t3-code) · [T3 Code example](T3_CODE.md) · [Roadmap](ROADMAP.md)
 
-**Status** — Pre-M1 authoring standard. The two Markdown Skills and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) are available for standalone use. Starter packaging and the other Playbooks are planned.
+**Status** — The two Markdown Skills and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) are available for standalone use. Starter packaging and the other Playbooks are planned.
 
 ## What to add for a new tool
 
