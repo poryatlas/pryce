@@ -28,7 +28,7 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · 卡吉雪夜石台上，坐轮椅的古柳老人靛蓝木刻剪影持杖驱动三具半透明冰雕（姐姐蓝与弟弟银追逐蹦跳的信使鸟冰雕），身旁卧着冰霜换色小山猪">
 </p>
 
-> **M1.1 开发版** — 支持在 Linux 或 WSL2 上管理单个原生 Pi Profile。Markdown Skills 和 T3 Code Playbook 可独立使用。WSL2 已验证终端启动和直接调用 Pi RPC。当前候选版仍待验证 T3 发现、新建 T3 RPC 会话、原生 Linux 和远端 CI。[验证记录](docs/ROADMAP.md#m11--launch-a-single-native-profile)。
+> **M1.1 开发版** — 支持在 Linux 或 WSL2 上管理单个原生 Pi Profile。Markdown Skills 和 T3 Code Playbook 可独立使用。WSL2 先验证了终端启动和直接调用 Pi RPC，随后用仅限回环的测试端点验证了 T3 Code 发现模型并新建 Pi RPC 会话。原生 Linux 与当前候选版的远端 CI 均待验证。[验证记录](docs/ROADMAP.md#m11--launch-a-single-native-profile)。
 
 Pryce 为 **Profile** 发布具名启动入口，终端和 T3 Code 可使用同一个入口。每个 Profile（例如 `pi-work`）都有独立的 Pi 目录，供 Pi 保存原生登录态、偏好和会话。
 

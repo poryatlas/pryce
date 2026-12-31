@@ -23,7 +23,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1 WSL2 Pi smoke run recorded, T3 discovery and fresh RPC pending |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1 WSL2 terminal, direct RPC and T3 Code checks recorded. Native Linux and remote CI for this candidate are pending. |
 | v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
@@ -40,8 +40,9 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 - [x] **Offline** — Verify custom config, data, tools and bin paths together, zero-write previews, both launch forms without shell initialization, and argv, cwd, stdio and exit status with a fake host. Verify clean after three first-publication interruption cases, preserving native state. [Pi launcher integration tests](../tests/pi_launcher.rs).
 - [x] **WSL2 terminal** — Run the first Profile walkthrough on WSL2 x86_64 with Rust stable 1.101.0 and externally installed Pi 1.10.0. `pi-work --version` succeeds by name and absolute path. `--list-models` completes with no models available without credentials. `clean` preserves the native root. [First Profile walkthrough](CONFIG.md#start-with-one-native-profile).
 - [x] **WSL2 direct Pi RPC** — Pi 1.10.0 with `--mode rpc --no-session --offline` replies successfully to `get_state` and `get_available_models`. Stderr contains only the no-model warning.
-- [ ] **T3 discovery and fresh RPC** — T3 v0.1.18 had no usable authenticated Pi instance. Both checks remain pending.
-- [ ] **Native Linux and remote CI** — Record separate verification for this candidate.
+- [x] **WSL2 T3 discovery and fresh RPC** — On WSL2 x86_64, T3 Code 0.1.18 used the absolute `pi-work` path to launch Pi 1.12.0 through Pryce. The isolated run discovered one test model and streamed the expected reply on the first attempt in a fresh native Pi RPC session using a loopback-only endpoint. `pryce clean` preserved session history. [T3 Code live check](T3_CODE.md#use-the-pi-launcher).
+- [ ] **Native Linux** — Record native host verification separately.
+- [ ] **Remote CI** — Record the result for this candidate.
 
 #### M1.2 · Isolate accounts and concurrent projects
 

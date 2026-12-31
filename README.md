@@ -28,7 +28,7 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.1 development build** — Manage one native Pi Profile on Linux or WSL2. The Markdown Skills and T3 Code Playbook are available independently. The WSL2 run verified terminal launch and direct Pi RPC. T3 discovery, a fresh T3 RPC thread, native Linux and remote CI remain unverified for this candidate. [Verification record](docs/ROADMAP.md#m11--launch-a-single-native-profile).
+> **M1.1 development build** — Manage one native Pi Profile on Linux or WSL2. The Markdown Skills and T3 Code Playbook are available independently. WSL2 checks verified terminal launch and direct Pi RPC, followed by model discovery and a fresh Pi RPC session from T3 Code using a loopback test endpoint. Native Linux and this candidate’s remote CI remain pending. [Verification record](docs/ROADMAP.md#m11--launch-a-single-native-profile).
 
 Pryce publishes a named launcher for the same **Profile** from a terminal or T3 Code. Each Profile, such as `pi-work`, gives Pi its own directory for native login, preferences and sessions.
 

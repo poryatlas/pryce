@@ -8,7 +8,9 @@ On the Linux or WSL2 system running Pi for T3, follow the publication steps for 
 
 In **Settings → Providers**, the managed Pi instance's **Command** uses that absolute launcher path. For WSL2, use the path inside the selected distribution. Leave execution mode, session selection and transport arguments to T3. The launcher runs without shell initialization or caller-supplied `PRYCE_*` variables and uses Unix `exec` to preserve Pi's protocol streams. Pryce leaves T3 settings under your control. [T3 installation](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md) · [Pi provider setup](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-pi.md).
 
-The WSL2 run verified terminal launch and direct Pi RPC. T3 v0.1.18 had no usable authenticated Pi instance, so T3 discovery and a fresh T3 RPC thread remain untested. The Markdown settings check is independent of both. [M1.1 verification record](ROADMAP.md#m11--launch-a-single-native-profile).
+On WSL2 x86_64, an isolated T3 Code 0.1.18 instance used the absolute `pi-work` launcher path to start Pi 1.12.0 through Pryce. With synthetic configuration and a loopback-only endpoint serving a fixed reply, T3 reported the Pi provider as `ready` and `authenticated` and discovered one test model, excluding the `default` alias. A new T3 thread started a fresh native Pi RPC session and received the exact expected reply from the streaming endpoint on the first attempt.
+
+`pryce clean` preserved the native Pi session history, and the temporary services were shut down. The run used no real credentials or cloud inference and left the user's provider settings untouched. The Markdown settings check is independent of this live run. [M1.1 verification record](ROADMAP.md#m11--launch-a-single-native-profile).
 
 ## Audit provider settings with Markdown
 
