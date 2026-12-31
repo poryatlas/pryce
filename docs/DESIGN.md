@@ -2,7 +2,26 @@
 
 [Getting started](../README.md) · [Configuration](CONFIG.md) · [T3 Code](T3_CODE.md) · [Roadmap](ROADMAP.md) · [Artwork](ART.md) · [Predecessor lessons](LESSONS_AND_HARVEST.md)
 
-**Status** — M1.1 is in progress. The [development build](../README.md#try-the-development-build) shows help and version information. Profile management, host launchers and live acceptance tests are pending. The examples below describe the planned interface.
+The M1.1 development build covers the single native Pi workflow below. The read-only Markdown checks in section 8 are available independently. Sections 1–7 and 9–11 describe the full design, including later milestones. See the [roadmap](ROADMAP.md) for pending live acceptance.
+
+## M1.1 · One native Pi Profile
+
+The Linux/WSL2 slice exposes four commands for one explicitly named Profile per operation. A bare `pryce` displays help, and `--help` and `--version` remain available.
+
+```text
+pryce init pi-work --host pi [--no-input]
+pryce show pi-work
+pryce apply pi-work [--dry-run]
+pryce clean pi-work [--dry-run]
+```
+
+- Accept `--config-dir <path>` before or after the subcommand. Follow the Linux/WSL2 [directory defaults, precedence and path resolution](#platform-defaults). Allow top-level L2 `data_dir`, `tools_dir` and `bin_dir`. `init` fills in missing `config.toml`, `config.local.toml`, `.gitignore` and `profiles/pi-work.toml`. The Profile contains only `host = "pi"`. Reject unsupported configuration fields.
+- Resolve an explicit `[hosts.pi]` `executable` first. An invalid override is an error. Without an override, check only `<tools_dir>/pi/current/bin/pi`. Pi is installed independently of Pryce. `show` separately reports source configuration, published state and the executable. `show` and both dry runs write nothing.
+- Publish `<bin_dir>/pi-work` as a symlink to Pryce. Its adjacent `.pi-work.pryce.json` locator has `version`, `profile` and `spec`. The `spec` value points to the absolute `<data_dir>/compiled/profiles/pi-work/launch.json`. Keep the canonical config directory, name and host in `<data_dir>/profiles/pi-work/owner.json` across cleanup.
+- Locate the named symlink before resolving its target. For invocation by name, use `PATH` only to locate the launcher. Use its absolute path for T3 Code. The launcher uses the published paths without loading a shell startup file or relying on caller-supplied Pryce variables. Hand off to Pi with Unix `exec`, preserving the caller's arguments, working directory and streams. Set `PRYCE_PROFILE=pi-work` and `PI_CODING_AGENT_DIR=<data_dir>/roots/pi-work` for Pi.
+- Leave an identical publication untouched. For a changed publication or interruption, clean with the original config and paths before applying again. Clean before moving directories. `clean` removes only matching, registered artifacts and preserves the owner record, user replacements, roots (including login, history and preferences), tools and configuration.
+
+Project overlays, accounts, environment overrides, proxy selection, `--install`, `--starter`, `--json`, bare listing and snapshot restore belong to later milestones. The [walkthrough](CONFIG.md#start-with-one-native-profile) exercises the current interface.
 
 ## 1. Scope and Acceptance Criteria
 
@@ -16,7 +35,7 @@ Pryce lets a developer use the same isolated agent Profile from a terminal and T
 
 Linux and WSL2 come first. Native macOS and Windows parity follows in v0.4. See the [roadmap](ROADMAP.md) for platform verification and release targets.
 
-### Acceptance criteria
+### Full M1 acceptance criteria
 
 - Launch `pi-fast` and `pi-work` from a terminal and from T3 Code without a shell startup file. Verify separate host roots, intact RPC streams and the selected network policy, including with custom config, data and bin directories.
 - Run two projects concurrently through `pi-work`. They share its native login while receiving their own model and asset selections. Neither project rewrites shared settings.
@@ -46,7 +65,7 @@ Global Playbook selection + local target list
 
 The second workflow is independent. `pryce apply` never changes T3 settings or restarts a service. A failed T3 audit cannot prevent local Profile use.
 
-### Declared, applied and ready
+### Planned reporting across Profiles
 
 Bare `pryce` summarizes Profiles. `show` resolves the input again and compares the effective non-secret plan, owned outputs, launcher and locator against the last successful publication. Compare managed fields by value and selected asset content, ignoring formatting and unmanaged UI edits. Secret rotation affects readiness without invalidating a reference. No watcher or background state is needed.
 
@@ -71,7 +90,9 @@ pi-work: configuration changed since last apply
 | macOS | `~/Library/Application Support/pryce` | `~/Library/Application Support/pryce/data` | `~/.local/bin` |
 | Windows | `%APPDATA%\pryce` | `%LOCALAPPDATA%\pryce` | `%LOCALAPPDATA%\pryce\bin` |
 
-Management commands use `--config-dir` > `PRYCE_CONFIG_DIR` > platform default. Data uses `PRYCE_DATA_DIR` > L2 `data_dir` > platform default. L2 `tools_dir` and `bin_dir` override the tools and launcher defaults. Expand user paths and resolve relative directory settings against the config directory at apply time. Keep the config tree portable with optional, ignored local companions.
+Management commands use `--config-dir` > `PRYCE_CONFIG_DIR` > platform default. Data uses `PRYCE_DATA_DIR` > L2 `data_dir` > platform default. L2 `tools_dir` and `bin_dir` override `<data_dir>/tools` and the platform launcher default.
+
+Resolve relative `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` paths from the management command's working directory. Resolve relative `data_dir`, `tools_dir`, `bin_dir` and `[hosts.pi] executable` in `config.local.toml` from the config directory. Expand `~` using `HOME` in either case. Keep the config tree portable with optional, ignored local companions. The tree below includes planned entries.
 
 ```text
 <config_dir>/
@@ -100,11 +121,13 @@ Management commands use `--config-dir` > `PRYCE_CONFIG_DIR` > platform default. 
 
 `apply` writes a small, non-secret locator beside each generated launcher. It identifies the Profile, format version and absolute spec path. Resolve the invoked path before following the final symlink. For a bare launcher name, locate the invoked entry via the caller's `PATH`. This lookup never selects a host binary. T3 uses the absolute launcher path on its server.
 
-The spec holds resolved paths, including the optional secret file **path**, binding names and the project index. It takes precedence over management directory variables inherited at launch. Fail on a missing, mismatched or unreadable locator, incomplete publication or unsupported spec version. Never search other data roots for a same-named Profile. Reapply after moving the launcher or tools.
+The spec holds resolved paths and takes precedence over management directory variables inherited at launch. The full design also stores the optional secret file **path**, binding names and the project index. Fail on a missing, mismatched or unreadable locator, incomplete publication or unsupported spec version. Never search other data roots for a same-named Profile. Clean before moving the launcher or tools, then apply from the new paths.
 
 Check ownership separately for the launcher and the persistent identity. Reserve a Profile name in the data directory for its canonical config directory and host. Keep that small ownership record outside disposable outputs across clean. Refuse a different owner before touching outputs, backups or native state. A new bin directory resolves only a launcher collision. Use a distinct Profile name or independent data directory for conflicting identities. When the host owns its named profile path independently, require a distinct native name as well. Never silently adopt an existing login.
 
 ### Safe publication and recovery
+
+M1.1 uses [clean followed by apply](#m11--one-native-pi-profile). The full design adds coordinated snapshots and restore.
 
 1. Resolve and validate a single Profile before writing. A dry run reports the proposed managed changes and missing prerequisites without downloading, installing or modifying files. A second identical apply leaves the previous backup and generation untouched.
 2. Serialize apply, restore and clean with the same per-Profile write lock. A launcher takes a shared lock after locating the Profile, rechecks the locator and reads one matching spec/index/overlay generation under that lock. Release it at process handoff, never for the lifetime of a session. This covers Pryce's handoff only. The host controls subsequent reads and reloads of its own files.
@@ -113,7 +136,7 @@ Check ownership separately for the launcher and the persistent identity. Reserve
 5. On error restore the previous managed values and remove only newly created owned entries. After interruption, `show` points to `pryce apply <profile> --restore`. Preview with `--dry-run`. Restore uses the saved before-values, preserves later unmanaged edits, and stops on conflicting changes to owned fields. Never overwrite the only recovery snapshot during a retry. Keep a failed recovery marked incomplete. A bulk apply reports each result and exits nonzero if any Profile failed.
 6. `clean` previews or removes only recorded regenerable files, matching launchers and locators. Verify ownership again and skip user replacements. Keep recovery snapshots, config sources, tools, runs, T3 settings and all native roots, including native named profiles outside the data directory. Never follow a launcher symlink to delete its target.
 
-### Onboarding and asset delivery
+### Planned onboarding and asset delivery
 
 `init` asks at most three questions about host selection, proxy and starter assets. `--no-input` uses defaults. Write a minimal native Profile, commented configuration and ignore rules for local overrides, secrets, projects and host state. Preserve existing files. For a cloned config, scaffold missing local templates and list unresolved bindings and tools. No Git initialization is required.
 
@@ -123,9 +146,11 @@ The repository's `library/` is the source for universal Skills, Rules, Prompts a
 
 Resolve each host from an explicit local executable override or the selected installation under `tools_dir` (default `<data_dir>/tools`). Avoid scanning global npm, Bun or system installations. Report the selected path and version. Check the launcher directory on `PATH` separately.
 
-Only `apply --install` requests missing tools through the official distribution channel, using an isolated npm/Bun prefix or official archive and the global proxy policy. Verify that the executable exists before publishing a launcher. Keep external installations separate from Profile rollback. `init` and launches never download tools. Use a manual migration guide for existing installations.
+The planned `apply --install` option requests missing tools through the official distribution channel, using an isolated npm/Bun prefix or official archive and the global proxy policy. Verify that the executable exists before publishing a launcher. Keep external installations separate from Profile rollback. `init` and launches never download tools. Use a manual migration guide for existing installations.
 
 ## 5. Six-layer configuration
+
+This section describes the full resolver. M1.1 accepts only the inputs in the [single Pi slice](#m11--one-native-pi-profile).
 
 A **Profile** is the only runnable identity. Resolution is layer-first. Within one layer, more specific selectors apply later. There is no inheritance DSL or implicit built-in global layer.
 
@@ -199,6 +224,8 @@ These are public interface targets. For each field and host, test selection, add
 
 ## 7. Rust CLI and launcher
 
+The full CLI design below extends the [M1.1 command surface](#m11--one-native-pi-profile).
+
 ```text
 pryce
 pryce init [profile] [--host <host>] [--no-input] [--starter]
@@ -230,13 +257,13 @@ Allow `serde`, `toml`, `serde_json`, `serde_yaml_ng` and optionally `dirs` and `
 
 ## 8. Playbooks and T3 Code
 
-Follow the [configuration Skill standard](SKILLS.md) for commercial agents and surrounding tools. Each tool contributes one passive Playbook. The two shared Skills handle inspection, manual guidance and rechecks. The global manifest selects reusable content.
+Follow the [configuration Skill standard](SKILLS.md) for commercial agents and surrounding tools. Each tool contributes one passive Playbook. The two shared Skills handle inspection, manual guidance and rechecks. Use the repository Markdown files directly today. The planned global manifest selects reusable content.
 
 Each Playbook has a base `*.md` and optional sibling `*.local.md`. Match sections by stable `## <rule-id>` headings. A matching local section replaces its base, a new section appends, `SKIP` opts out and untouched sections remain in force. There are no Profile or project Playbook layers. Local text cannot expand permissions.
 
 - [`env-audit`](../library/skills/env-audit/SKILL.md) reads selected settings without sourcing scripts, executing plugins or writing files. Return a redacted report with `PASS`, `DIFF`, `MISSING`, `UNKNOWN` or `SKIP` per check.
 - [`configure-env`](../library/skills/configure-env/SKILL.md) turns findings into concrete setup instructions. Explain common steps once and list each target's exceptions and verification steps.
-- The [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) is guidance-only even when a client can write settings. Compare launcher paths, named non-secret variables and proxy settings against shared expectations and per-instance exceptions. Users make changes in T3 Code. Neither Skill writes T3 settings, restarts services or modifies threads. See the [multi-provider example](T3_CODE.md).
+- The [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) is guidance-only even when a client can write settings. Compare launcher paths, named non-secret variables and proxy settings against shared expectations and per-instance exceptions. Users make changes in T3 Code. Neither Skill writes T3 settings, restarts services or modifies threads. The [T3 guide](T3_CODE.md) covers both the read-only checks and the separate M1.1 Rust launcher.
 - In M2, Codex CLI, Claude Code, AGY, shells, terminal tools, editors and generic proxy checks reuse these Skills. These Playbooks only advise. Preserve logins, history and active sessions. Never manage proxy processes.
 
 Any separately proposed write-capable workflow falls outside this standard. It requires prior user approval of the exact diff, a fresh input check, backup and verification. Stop on drift and recover only the approved changes.

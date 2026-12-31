@@ -28,13 +28,13 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.1 in progress** — The Rust development build shows help and version information. Two Markdown Skills and the T3 Code Playbook are usable today. Profile commands and host launchers are still planned. No release has been published.
+> **M1.1 development build** — Manage one native Pi Profile on Linux or WSL2. The Markdown Skills and T3 Code Playbook are available independently. The WSL2 run verified terminal launch and direct Pi RPC. T3 discovery, a fresh T3 RPC thread, native Linux and remote CI remain unverified for this candidate. [Verification record](docs/ROADMAP.md#m11--launch-a-single-native-profile).
 
-Pryce is designed to launch the same agent configuration from a terminal or T3 Code. A **Profile** names one isolated identity, such as `pi-work`. Two projects can share that login while using different supported models and resources.
+Pryce publishes a named launcher for the same **Profile** from a terminal or T3 Code. Each Profile, such as `pi-work`, gives Pi its own directory for native login, preferences and sessions.
 
 ## Try the development build
 
-On Linux or WSL2, use Git and stable Rust with Cargo (edition 2024). No host installation or credentials are needed.
+On Linux or WSL2, use Git and stable Rust with Cargo (edition 2024). Profile management and launch require a usable `/proc`. No tagged release yet.
 
 ```sh
 git clone https://github.com/poryatlas/pryce.git
@@ -44,37 +44,32 @@ cargo run --locked -- --help
 cargo test --locked
 ```
 
-Expect `pryce 0.1.0-dev`, a short usage message and passing CLI tests. Running without arguments also shows help. These checks leave your agent settings untouched.
+The version is `pryce 0.1.0-dev`. Bare `pryce` also displays help.
 
-## What Pryce will manage
+## Launch your first Pi Profile
 
-- **Profiles** — Compile readable configuration at `apply` time. Use platform-standard directories or set `--config-dir` / `PRYCE_CONFIG_DIR`. Launchers find the compiled configuration without a shell startup file. Host binaries are installed separately.
-- **Shared settings** — Maintain Skills, Rules, Prompts and Playbooks in the repository. `init --starter` copies passive resources for offline use. Edit the selection in `config.toml` and keep local exceptions separate.
-- **Scope** — Only `pi`, `omp` and `dsh` have Rust host adapters. P0 targets 4,000 production lines with a 5,000-line limit and four commands. Markdown Playbooks and Skills cover surrounding tools. Optional observation can later include read-only Codex and Claude Code usage.
+The walkthrough builds Pryce and prepares an already installed Pi before checking the Profile. It uses a temporary HOME and fresh config for a smoke test. Use your usual HOME and persistent directories for daily use and login. [First Profile walkthrough](docs/CONFIG.md#start-with-one-native-profile).
 
-## Planned workflow for M1
+`init pi-work --host pi --no-input` fills in missing configuration files. `show pi-work` reports configuration validity, published state and executable readiness. `apply pi-work --dry-run` previews publication without writes, and `apply pi-work` publishes the launcher. To preview removal, use `clean pi-work --dry-run`. Each command accepts `--config-dir <path>` before or after the subcommand. See [path overrides and Pi lookup](docs/CONFIG.md#m11-configuration-and-recovery).
 
-```sh
-pryce init pi-work --host pi --starter
-pryce show pi-work
-pryce apply pi-work --dry-run
-pryce apply pi-work --install
-pi-work
-```
+Relative paths in `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` start from the management command's working directory. In `config.local.toml`, relative `data_dir`, `tools_dir`, `bin_dir` and `[hosts.pi] executable` paths start from the config directory. `~` expands using `HOME` in either case.
 
-On first use, a missing Pi installation is expected until you supply an executable or request `--install`. Bare `pryce` and `show` distinguish invalid inputs, unapplied changes and runtime readiness. From a project root, use `pryce apply pi-work --project .` to register its overrides. See the [configuration examples](docs/CONFIG.md).
+Use real directory components for configuration and Pryce-managed directories. The external Pi executable entry may be a symlink.
 
 ## Check T3 Code provider settings
 
 Use the [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) with the same two Skills planned for Codex CLI and AGY. [`env-audit`](library/skills/env-audit/SKILL.md) compares launcher paths, shared variables and proxy settings across selected instances. [`configure-env`](library/skills/configure-env/SKILL.md) groups common fixes and lists individual exceptions. Edit the settings in T3 Code and ask for a recheck. Neither Skill writes T3 settings or restarts services.
 
-See the [multi-provider example](docs/T3_CODE.md). In M1, a managed Pi instance can use the absolute `pi-work` launcher path on the T3 server and receive shared Profile variables without duplicating them in T3. Independent providers use those values as a reference only.
+For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The launcher takes its settings from published files and runs without shell initialization or caller-supplied `PRYCE_*` variables. Pryce leaves T3 settings under your control. See the [launcher instructions and separate multi-provider audit](docs/T3_CODE.md).
 
-## Planned safety, backup and recovery
+## Clean and recover
 
-- Preview with `apply --dry-run`. Each Profile keeps one previous managed snapshot in `<data_dir>/compiled/backups/last/<profile>/`. Preview recovery with `pryce apply pi-work --restore --dry-run`, then omit `--dry-run` to restore.
-- `clean` removes only matching, tracked launchers and regenerable outputs. Keep native roots, logins, sessions, user preferences, backups and source configuration intact.
-- Keep credentials in the native host, a named environment variable or private `0600 secrets.toml`. A conflicting explicit account must fail safely. Never copy secrets across providers. See [Security](SECURITY.md).
+- Repeating an identical apply leaves the publication untouched. For a changed publication or an interrupted apply, run `clean` with the original configuration before applying again. Clean before moving directories.
+- `clean` removes only matching, registered artifacts and preserves the owner record, native roots (login, history and preferences), tools and source configuration. If it finds user replacements, it leaves them in place, reports the conflicts and exits nonzero.
+
+## Planned scope
+
+Projects, account and environment overrides, proxies, installer and starter options, JSON output, bare listing and snapshot restore are planned work. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands, a 4,000-line production target and a hard limit of 5,000. Optional observation is a later milestone.
 
 ## Documents
 

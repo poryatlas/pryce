@@ -2,11 +2,11 @@
 
 [Getting started](../README.md) · [Design](DESIGN.md) · [Configuration](CONFIG.md) · [T3 Code](T3_CODE.md) · [Artwork](ART.md)
 
-## Shipped
+## Development status
 
-No tagged release yet. The [development build](../README.md#try-the-development-build) supports `--help` and `--version`. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
+No tagged release yet. The [development build](../README.md#try-the-development-build) has help, version reporting and four management commands for one native Pi Profile on Linux and WSL2. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
 
-The Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md) work with the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) independently of the binary. Profile commands, host launchers, starter packaging and live acceptance runs remain open.
+The Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md) work with the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) independently of the binary. Starter packaging and full live acceptance remain open.
 
 ## Platform strategy
 
@@ -23,7 +23,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1 in progress |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1 WSL2 Pi smoke run recorded, T3 discovery and fresh RPC pending |
 | v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
@@ -36,9 +36,12 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 #### M1.1 · Launch a single native Profile
 
 - [x] Initialize the Rust crate, help, version reporting, CLI tests and Linux CI with a production line limit.
-- [ ] Implement the four commands for a native Pi Profile, external executable lookup, launcher and locator. Run the [configuration guide](CONFIG.md) against the first working example.
-- Exercise custom config, data, tool and bin directories together. Launch by name and absolute path with no shell initialization or Pryce environment variables. Fail clearly on a missing locator, wrong owner or absent binary.
-- Compare argv, cwd, stdio and exit status with a fake host. Verify real Pi discovery and a fresh T3 Code RPC thread. Preserve the native root on clean, including after an interrupted first apply.
+- [x] Add named `init`, `show`, `apply` and `clean`, external Pi lookup, the Unix launcher and its locator. Support read-only previews, identical apply without rewrites, and clean followed by apply for changed or interrupted publications. See the [M1.1 design](DESIGN.md#m11--one-native-pi-profile).
+- [x] **Offline** — Verify custom config, data, tools and bin paths together, zero-write previews, both launch forms without shell initialization, and argv, cwd, stdio and exit status with a fake host. Verify clean after three first-publication interruption cases, preserving native state. [Pi launcher integration tests](../tests/pi_launcher.rs).
+- [x] **WSL2 terminal** — Run the first Profile walkthrough on WSL2 x86_64 with Rust stable 1.101.0 and externally installed Pi 1.10.0. `pi-work --version` succeeds by name and absolute path. `--list-models` completes with no models available without credentials. `clean` preserves the native root. [First Profile walkthrough](CONFIG.md#start-with-one-native-profile).
+- [x] **WSL2 direct Pi RPC** — Pi 1.10.0 with `--mode rpc --no-session --offline` replies successfully to `get_state` and `get_available_models`. Stderr contains only the no-model warning.
+- [ ] **T3 discovery and fresh RPC** — T3 v0.1.18 had no usable authenticated Pi instance. Both checks remain pending.
+- [ ] **Native Linux and remote CI** — Record separate verification for this candidate.
 
 #### M1.2 · Isolate accounts and concurrent projects
 

@@ -28,7 +28,7 @@ Expected result: `检查通过，README.md ↔ README.zh-CN.md，已核对七份
 | Change | How to test | Expected result |
 | --- | --- | --- |
 | Documentation or README updates | Run `check-project.mjs . --docs --icon assets/icon.svg --width 72` and scan tracked files for machine-local paths or secrets | Both READMEs agree on prerequisites, status, links, and recovery notes; zero broken relative links or leaked local paths |
-| Configuration and Playbooks | Parse the TOML blocks in [Configuration](docs/CONFIG.md) and [T3 Code](docs/T3_CODE.md). Verify references and compare the [Playbook](library/playbooks/orchestrators/t3-code.md) with its local example. | Aliases resolve to the intended accounts. An audit writes nothing. The default Playbook selects no targets. |
+| Configuration and Playbooks | Follow the [M1.1 config example](docs/CONFIG.md#start-with-one-native-profile) in a temporary HOME with an external Pi for a live smoke test. For Markdown checks, compare the [Playbook](library/playbooks/orchestrators/t3-code.md) with the synthetic [T3 example](docs/T3_CODE.md#one-check-across-multiple-instances). | Preview and `show` write nothing. Clean preserves native state. An audit writes nothing, and the default Playbook selects no targets. |
 | Artwork, icons, or banner updates | Verify `viewBox="0 0 256 256"`, `<title>Pryce · ...</title>`, zero scripts/external refs in SVGs, exact `2172 × 724` (3:1) PNGs, and inspect light/dark themes at 52/24/16 px | All emblems and banners pass Pory Atlas invariants and match [docs/ART.md](docs/ART.md) and [docs/credits.md](docs/credits.md) |
 | Rust P0 core and host adapters | Run the Cargo checks above and verify P0 `src/` stays within 5,000 lines | Offline tests pass. Report live host smoke tests separately. |
 

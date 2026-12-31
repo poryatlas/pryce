@@ -28,13 +28,13 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · 卡吉雪夜石台上，坐轮椅的古柳老人靛蓝木刻剪影持杖驱动三具半透明冰雕（姐姐蓝与弟弟银追逐蹦跳的信使鸟冰雕），身旁卧着冰霜换色小山猪">
 </p>
 
-> **M1.1 开发中** — Rust 开发版可以查看帮助和版本。两份 Markdown Skill 和 T3 Code 操作指南可直接使用。Profile 管理命令和宿主启动入口仍在规划中，尚未发布正式版本。
+> **M1.1 开发版** — 支持在 Linux 或 WSL2 上管理单个原生 Pi Profile。Markdown Skills 和 T3 Code Playbook 可独立使用。WSL2 已验证终端启动和直接调用 Pi RPC。当前候选版仍待验证 T3 发现、新建 T3 RPC 会话、原生 Linux 和远端 CI。[验证记录](docs/ROADMAP.md#m11--launch-a-single-native-profile)。
 
-Pryce 的目标是让终端和 T3 Code 使用同一套 Agent 配置。一个 **Profile** 代表一个独立身份，例如 `pi-work`。两个项目可以共享它的登录态，同时使用各自的模型和资源，具体取决于宿主支持的能力。
+Pryce 为 **Profile** 发布具名启动入口，终端和 T3 Code 可使用同一个入口。每个 Profile（例如 `pi-work`）都有独立的 Pi 目录，供 Pi 保存原生登录态、偏好和会话。
 
 ## 试用开发版
 
-在 Linux 或 WSL2 上准备好 Git 和包含 Cargo 的稳定版 Rust（支持 2024 版次）。无需安装宿主或配置凭据。
+在 Linux 或 WSL2 上准备好 Git 和包含 Cargo 的稳定版 Rust（支持 2024 版次）。Profile 管理和启动需要可用的 `/proc`。尚无标签发布。
 
 ```sh
 git clone https://github.com/poryatlas/pryce.git
@@ -44,37 +44,32 @@ cargo run --locked -- --help
 cargo test --locked
 ```
 
-预期看到 `pryce 0.1.0-dev`、简短的使用说明和通过的 CLI 测试。不带参数运行也会显示帮助。这些检查不会修改 Agent 设置。
+开发版版本为 `pryce 0.1.0-dev`。直接运行 `pryce` 也会显示帮助。
 
-## 规划中的管理范围
+## 启动第一个 Pi Profile
 
-- **Profile** — `apply` 时编译配置。目录默认遵循平台惯例，也可通过 `--config-dir` 或 `PRYCE_CONFIG_DIR` 指定。启动入口无需加载 Shell 配置就能找到编译产物。宿主程序独立安装。
-- **共享设置** — 仓库维护通用的 Skills、Rules、Prompts 和 Playbooks。`init --starter` 释放可离线使用的静态资源，在 `config.toml` 中编辑加载名录，本机例外单独维护。
-- **范围限制** — 只有 `pi`、`omp`、`dsh` 拥有 Rust 宿主适配器。P0 生产代码目标 4,000 行，硬上限 5,000 行，仅保留四个子命令。周边工具通过 Markdown Playbooks 和 Skills 管理。后续可选观测功能可只读汇总 Codex 和 Claude Code 用量。
+示例先构建 Pryce、准备已安装的 Pi，再检查 Profile。示例使用临时 HOME 和新配置进行冒烟测试。日常使用和登录请使用平时的 HOME 和持久目录。[首个 Profile 的完整步骤](docs/CONFIG.md#start-with-one-native-profile)。
 
-## M1 规划工作流
+`init pi-work --host pi --no-input` 补齐缺失的配置文件。`show pi-work` 分别报告配置有效性、发布状态和可执行文件是否就绪。`apply pi-work --dry-run` 只读预览发布，`apply pi-work` 发布启动入口。用 `clean pi-work --dry-run` 预览清理。四条命令均可在子命令前后加 `--config-dir <path>`。详见[目录覆盖和 Pi 查找规则](docs/CONFIG.md#m11-configuration-and-recovery)。
 
-```sh
-pryce init pi-work --host pi --starter
-pryce show pi-work
-pryce apply pi-work --dry-run
-pryce apply pi-work --install
-pi-work
-```
+`--config-dir`、`PRYCE_CONFIG_DIR` 和 `PRYCE_DATA_DIR` 中的相对路径以调用管理命令时的工作目录为基准。`config.local.toml` 中 `data_dir`、`tools_dir`、`bin_dir` 和 `[hosts.pi] executable` 的相对路径以配置目录为基准。两种情况下，`~` 均按 `HOME` 展开。
 
-首次使用时，若 Pi 尚未安装，可以指定已有程序路径或通过 `--install` 请求安装。裸命令 `pryce` 和 `show` 分别展示配置有效性、变更是否已应用和运行条件是否就绪。在项目根目录执行 `pryce apply pi-work --project .` 登记项目覆盖。详见[配置示例](docs/CONFIG.md)。
+配置和 Pryce 托管目录的各级路径须为真实目录。外部 Pi 的可执行入口可以是软链接。
 
 ## 检查 T3 Code 的 Provider 设置
 
 [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) 配合两份通用 Skill 使用，后续 Codex CLI 和 AGY 也会复用。[`env-audit`](library/skills/env-audit/SKILL.md) 可一次检查多个实例的启动路径、共享变量和代理设置，全程只读。[`configure-env`](library/skills/configure-env/SKILL.md) 汇总通用修改步骤，单独列出各实例的例外。你在 T3 Code 里改完后可以再复查。两份 Skill 都不会写入 T3 设置或重启服务。
 
-详见[多 Provider 配置示例](docs/T3_CODE.md)。按 M1 设计，受管 Pi 实例的 **Command** 指向 T3 服务器上 `pi-work` 的绝对路径，即可通过启动入口获得共享变量，无需在 T3 重复填写。其他独立 Provider 只用这些值做检查对照。
+在 T3 服务器上用 `pi-work` 的绝对路径启动受管 Pi。入口读取已发布的文件，无需加载 Shell 配置或预设 `PRYCE_*` 变量。T3 设置由你管理。详见[启动入口与独立的多 Provider 检查](docs/T3_CODE.md)。
 
-## 规划中的安全、备份与恢复
+## 清理与恢复
 
-- 使用 `apply --dry-run` 预览。每个 Profile 在 `<data_dir>/compiled/backups/last/<profile>/` 保留上一代托管内容。用 `pryce apply pi-work --restore --dry-run` 预览恢复，去掉 `--dry-run` 后执行。
-- `clean` 仅移除仍与登记信息匹配的启动入口和可再生产物，保留宿主运行根、登录态、会话、用户偏好、备份和源配置。
-- 凭据由原生宿主、指定的环境变量或权限为 `0600` 的私有 `secrets.toml` 提供。显式账号发生冲突时应停止使用该绑定。禁止跨 Provider 复制密钥。详见[安全策略](SECURITY.md)。
+- 重复应用同一配置不会改写发布产物。发布内容有变化或应用中断时，先用原配置执行 `clean`，再执行 `apply`。移动目录前先清理。
+- `clean` 仅移除与登记信息匹配的产物，保留归属记录、原生运行目录（含登录态、历史和偏好）、工具和源配置。遇到用户替换的文件时会跳过并保留，报告冲突并以非零状态退出。
+
+## 后续计划
+
+项目覆盖、账号和环境覆盖、代理、安装与 starter 选项、JSON 输出、裸命令列举及快照恢复留待后续。Rust 宿主适配器仅限 `pi`、`omp` 和 `dsh`。P0 保留四个管理命令，生产代码目标 4,000 行，硬上限 5,000 行。可选观测属于后续里程碑。
 
 ## 文档索引
 
