@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" role="img">
+<title>Pryce · Swinub and Frost Seal</title>
+<rect x="2" y="2" width="60" height="60" rx="5" fill="#c34430"/>
+<rect x="7" y="7" width="50" height="50" rx="2.5" fill="none" stroke="#fff1d5" stroke-width="2.6"/>
+<!-- Minimal hanko mark: striding cloaked ice-figurine silhouette + frost star -->
+<path d="M34 12L40 17L39 24L34 27L28 24L28 17Z" fill="#fff1d5"/>
+<path d="M27 29H39L48 34L45 39L39 36L45 49L39 51L33 41L27 51L21 49L27 36L18 40L15 35Z" fill="#fff1d5"/>
+<path d="M17 16L19 20L23 22L19 24L17 28L15 24L11 22L15 20Z" fill="#fff1d5"/>
+</svg>

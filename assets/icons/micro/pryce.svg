@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" fill="#102f4b" stroke-linejoin="round" stroke-linecap="round" role="img">
+<title>Pryce · Swinub and Ice Figurine</title>
+<defs><clipPath id="pryce-field"><circle cx="128" cy="128" r="119"/></clipPath></defs>
+<circle cx="128" cy="128" r="126" fill="#fff1d5"/>
+<circle cx="128" cy="128" r="118" fill="none" stroke="#102f4b" stroke-width="10"/>
+<g clip-path="url(#pryce-field)">
+<!-- Crisp glacier frost star -->
+<g transform="translate(72 58) scale(1.6)">
+<path d="M0-11C1.8-3.5 3.5-1.8 11 0 3.5 1.8 1.8 3.5 0 11-1.8 3.5-3.5 1.8-11 0-3.5-1.8-1.8-3.5 0-11Z" fill="#427893"/>
+</g>
+<!-- Stylized frost-indigo Swinub close-up for 16-24px clarity -->
+<path d="M26 164C26 106 66 64 126 64C178 64 210 102 220 158L234 182L210 190L216 204L184 200C146 208 66 208 42 192C30 184 26 174 26 164Z" fill="#92b4bd" stroke="#102f4b" stroke-width="10"/>
+<path d="M98 68C78 78 62 94 54 118L76 94L108 72Z" fill="#102f4b"/>
+<path d="M174 82C150 82 132 90 118 104C142 103 166 104 194 108Z" fill="#102f4b"/>
+<path d="M206 118C178 116 152 120 134 132C160 134 186 138 216 146Z" fill="#102f4b"/>
+<path d="M84 128Q104 138 128 136" fill="none" stroke="#102f4b" stroke-width="9"/>
+<g transform="translate(76 166) rotate(-20)">
+  <ellipse cx="0" cy="0" rx="34" ry="23" fill="#c34430" stroke="#102f4b" stroke-width="8"/>
+  <ellipse cx="-10" cy="2" rx="4.5" ry="8.5" fill="#fff1d5"/>
+  <ellipse cx="8" cy="1" rx="4.5" ry="8.5" fill="#fff1d5"/>
+</g>
+</g>
+<circle cx="128" cy="128" r="116" fill="none" stroke="#102f4b" stroke-width="5"/>
+</svg>

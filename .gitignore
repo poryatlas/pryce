@@ -18,20 +18,17 @@ temp/
 host.toml
 secrets.toml
 auth.json
+roots/
+sessions/
 trust.json
+/projects/*.toml
+/compiled/
+/runs/
+.*.pryce.json
 
-# Python / uv / test / build outputs
-__pycache__/
-*.py[cod]
-.venv/
-venv/
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.coverage
-dist/
-build/
-*.egg-info/
+# Rust build outputs
+/target/
+**/*.rs.bk
 
 # Editor / OS
 .DS_Store

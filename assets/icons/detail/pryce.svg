@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" fill="#102f4b" stroke-linejoin="round" stroke-linecap="round" role="img">
+<title>Pryce · Swinub and Ice Figurine</title>
+<defs><clipPath id="pryce-field"><circle cx="128" cy="128" r="117"/></clipPath></defs>
+<circle cx="128" cy="128" r="126" fill="#fff1d5"/>
+<circle cx="128" cy="128" r="121" fill="none" stroke="#102f4b" stroke-width="4"/>
+<g clip-path="url(#pryce-field)">
+<!-- Subtle winter sky wisps and frost stars -->
+<g transform="translate(64 46) scale(0.72)">
+<path d="M-44 0Q-28-2-22-4C-16-13-4-12 2-6Q12-10 18-3L46 0ZM-12 5H39L6 7Z" fill="#ccdad4"/>
+</g>
+<g transform="translate(194 48) scale(0.66)">
+<path d="M-44 0Q-28-2-22-4C-16-13-4-12 2-6Q12-10 18-3L46 0ZM-12 5H39L6 7Z" fill="#ccdad4"/>
+</g>
+<g transform="translate(52 62) scale(0.48)">
+<path d="M-47 0L17-1.6 33 0 20 1.1ZM-17 4.5 31 3 47 4.2 35 5Z" fill="#92b4bd"/>
+</g>
+<g transform="translate(136 44) scale(0.88)">
+<path d="M0-11C1.2-3 2.5-1.2 10 0 2.5 1.2 1.2 3 0 11-1.2 3-2.5 1.2-10 0-2.5-1.2-1.2-3 0-11Z" fill="#427893"/>
+</g>
+<g transform="translate(154 58) scale(0.46)">
+<path d="M0-11C1.2-3 2.5-1.2 10 0 2.5 1.2 1.2 3 0 11-1.2 3-2.5 1.2-10 0-2.5-1.2-1.2-3 0-11Z" fill="#214c69"/>
+</g>
+
+<!-- Distant snowy Mahogany peaks and snowbank ground -->
+<path d="M-6 156L26 128L60 144L94 124L134 142L174 122L212 142L244 128L262 154V256H-6Z" fill="#ccdad4"/>
+<path d="M-6 170L34 148L78 162L128 148L178 162L222 146L262 168V256H-6Z" fill="#92b4bd"/>
+<path d="M-6 194Q64 176 128 182T262 194V256H-6Z" fill="#427893"/>
+<path d="M-6 212Q68 198 132 204T262 214V256H-6Z" fill="#214c69"/>
+<ellipse cx="144" cy="204" rx="74" ry="12" fill="#102f4b" opacity="0.48"/>
+<ellipse cx="64" cy="196" rx="26" ry="8" fill="#102f4b" opacity="0.48"/>
+
+<!-- Swirling frost-mist ribbon connecting the animated ice figurine to Swinub -->
+<path d="M40 132Q58 106 84 122Q102 134 118 124Q98 144 76 134Q58 126 44 144Z" fill="#fff1d5" stroke="#427893" stroke-width="2.2"/>
+
+<!-- Cloaked miniature sculpted Ice Figurine striding cleanly in front of Swinub -->
+<g transform="translate(54 114) scale(-0.92 0.92)">
+  <path d="M2-62L16-51L15-36L7-28L26-19L22-8L11-12L22 22L13 27L16 54L5 56L-2 29L-13 53L-23 48L-12 21L-19 14L-14-10L-28-2L-32-11L-9-28L-14-38L-13-51Z" fill="#fff1d5" stroke="#fff1d5" stroke-width="10"/>
+  <path d="M-10-26L8-26L25-18L21-8L10-12L21 21L12 26L15 53L5 55L-2 28L-13 52L-22 47L-11 20L-18 13L-13-10L-27-2L-31-10Z" fill="#92b4bd" stroke="#102f4b" stroke-width="3.8"/>
+  <path d="M-10-26L0-26L-2 28L-11 20L-18 13L-13-10L-27-2L-31-10Z" fill="#ccdad4"/>
+  <path d="M0-26L8-26L25-18L21-8L10-12L21 21L12 26L15 53L5 55L-2 28Z" fill="#427893"/>
+  <path d="M-2-20V22M-8-16L-22-6" fill="none" stroke="#fff1d5" stroke-width="2"/>
+  <path d="M-10-26L8-26L25-18L21-8L10-12L21 21L12 26L15 53L5 55L-2 28L-13 52L-22 47L-11 20L-18 13L-13-10L-27-2L-31-10Z" fill="none" stroke="#102f4b" stroke-width="3.8"/>
+  <path d="M1-61L15-51L14-36L1-26L-13-37L-12-51Z" fill="#ccdad4" stroke="#102f4b" stroke-width="3.8"/>
+  <path d="M1-61L15-51L14-36L1-26Z" fill="#427893"/>
+  <path d="M-6-49L1-56V-31" fill="none" stroke="#fff1d5" stroke-width="2"/>
+  <path d="M1-61L15-51L14-36L1-26L-13-37L-12-51Z" fill="none" stroke="#102f4b" stroke-width="3.8"/>
+</g>
+
+<!-- Stylized woodblock Swinub (#220) in Pory Atlas frost-indigo & vermilion palette -->
+<g transform="translate(12 12)">
+  <!-- Paper separation halo -->
+  <path d="M62 152C62 110 92 78 134 78C174 78 198 106 208 148L218 164L232 172L214 176L222 186L198 184L188 192L178 186L168 193L160 187C134 191 84 192 68 176C63 170 62 162 62 152Z" fill="#fff1d5" stroke="#fff1d5" stroke-width="9"/>
+
+  <!-- Frost blue-gray woodblock furry coat (color-swapped into Pory Atlas inks) -->
+  <path d="M62 152C62 110 92 78 134 78C174 78 198 106 208 148L218 164L232 172L214 176L222 186L198 184L188 192L178 186L168 193L160 187C134 191 84 192 68 176C63 170 62 162 62 152Z" fill="#92b4bd" stroke="#102f4b" stroke-width="4.5"/>
+
+  <!-- Pale frost highlight along brow -->
+  <path d="M74 126C82 96 106 83 136 84C116 92 98 108 86 130Z" fill="#ccdad4"/>
+
+  <!-- Glacier sea-blue woodblock lower-back shading -->
+  <path d="M68 174C104 178 162 162 198 122L208 148L218 164L232 172L214 176L222 186L198 184L188 192L178 186L168 193L160 187C134 191 84 192 68 174Z" fill="#427893"/>
+  <path d="M134 188C164 186 192 172 214 156L218 164L232 172L214 176L222 186L198 184L188 192L178 186L168 193L160 187Z" fill="#214c69"/>
+
+  <!-- Prussian-indigo forehead V-wedge & 3 sharp tapered rear stripes -->
+  <path d="M112 80C98 86 86 98 80 116L94 98L118 82Z" fill="#102f4b"/>
+  <path d="M168 86C150 86 136 90 124 100C140 99 158 98 180 99Z" fill="#102f4b"/>
+  <path d="M192 108C172 106 152 109 138 118C156 118 176 119 200 124Z" fill="#102f4b"/>
+  <path d="M204 134C184 131 164 132 148 139C168 142 188 146 210 152Z" fill="#102f4b"/>
+
+  <!-- Crisp Prussian-indigo woodblock outer keyline -->
+  <path d="M62 152C62 110 92 78 134 78C174 78 198 106 208 148L218 164L232 172L214 176L222 186L198 184L188 192L178 186L168 193L160 187C134 191 84 192 68 176C63 170 62 162 62 152Z" fill="none" stroke="#102f4b" stroke-width="4.5"/>
+
+  <!-- Calm peaceful closed downward-curved slit eyes -->
+  <path d="M64 156Q72 148 76 136" fill="none" stroke="#102f4b" stroke-width="4"/>
+  <path d="M94 128Q108 135 124 134" fill="none" stroke="#102f4b" stroke-width="4.2"/>
+
+  <!-- Prominent tilted Pory Atlas vermilion oval snout with tiny nostrils -->
+  <g transform="translate(88 158) rotate(-22)">
+    <ellipse cx="0" cy="0" rx="22" ry="15" fill="#c34430" stroke="#102f4b" stroke-width="4.2"/>
+    <ellipse cx="-3" cy="-3" rx="13" ry="7.5" fill="#e58a66" opacity="0.6"/>
+    <ellipse cx="-7" cy="2" rx="2.4" ry="5.2" fill="#fff1d5"/>
+    <ellipse cx="5" cy="1" rx="2.4" ry="5.2" fill="#fff1d5"/>
+  </g>
+</g>
+</g>
+<circle cx="128" cy="128" r="116" fill="none" stroke="#102f4b" stroke-width="1.8"/>
+</svg>

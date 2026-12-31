@@ -1,6 +1,8 @@
 # Predecessor Post-Mortem & Harvest Map (Sheba & Rotom)
 
-This document distills what failed and what succeeded across the two predecessor prototypes (**Sheba** and **Rotom**) so the new project inherits their genuine insights without repeating their failure modes.
+> **Scope Note for Pryce**: This post-mortem preserves failure lessons and curated content assets from **Sheba** and **Rotom**. In line with Pryce's finalized architecture ([DESIGN.md](DESIGN.md)), **enterprise zero-trust machinery** (such as `clone-id` / `common-dir` `cp -a` defense, endpoint-origin locks, and grant databases) and **commercial closed-source host adapters** (Codex / AGY) are **intentionally left behind** in favor of simpler local/public hygiene and Markdown Playbooks + Skills.
+
+This document distills what failed and what succeeded across the two predecessor prototypes (**Sheba** and **Rotom**) so **Pryce** inherits their genuine insights without repeating their failure modes.
 
 ---
 
@@ -29,14 +31,13 @@ This document distills what failed and what succeeded across the two predecessor
 
 ## 2. Strengths & Assets Worth Harvesting
 
-### Keep from Sheba
-- **3-tier scope model** (Global Git / `0600` Machine-Local / untrusted Project) with strict layer privilege boundaries and field provenance.
-- **Copy-safe clone & linked-worktree grants** (`clone-id` + canonical Git `common-dir` + reverse `gitdir` check) preventing accidental corporate bleed on `cp -a`.
-- **Revocable grant-scoped private projections** (private skills/rules/MCPs never written into Git-tracked `AGENTS.md`).
-- **Endpoint-origin binding lock** in machine config (untrusted repos cannot redirect API keys to hostile URLs).
-- **Zero-secret-open boundary** (never read `auth.json` or `sessions/`; zero plaintext secrets in Git, shims, or logs).
-- **Unified terminal + T3 Code launcher architecture** (`os.execve`, zero extra stdout on RPC/ACP, explicit separation between single-session processes and reused multi-workspace daemons like `codex app-server`).
-- **Honest status separation** (test execution vs. capability evidence; declared vs. on-disk vs. runtime observed).
+### Keep from Sheba (Simplified for Pryce)
+- **Clear layered boundaries & field provenance** (recast into Pryce's `3 × 2` Public/Local Profile model with transparent `pryce show` provenance).
+- **Zero-secret echoing & native runtime respect** (never print/embed plaintext secrets in compiled files or logs; keep OAuth logins and session histories owned by each host).
+- **Clean terminal + T3 Code launcher execution** (Unix `exec`, clean stdout/stderr for RPC/ACP, zero interactive shell rc dependency).
+- **Honest status separation** (never fabricate green checks, never guess unknown states like approval status, never cascade missing-binary blockers into fake downstream errors).
+
+*(Deliberately declined from Sheba to prevent bloat: `clone-id` / Git `common-dir` copy-safe grant engines, untrusted-repo zero-trust sandboxing, SHA-256 shim lock manifests, and runtime adapters for closed commercial hosts.)*
 
 ### Keep & Selectively Harvest from Rotom
 - **Model layering**: Portable model capability templates → provider routes → per-host `native` compatibility maps (e.g., thinking-level mapping, `maxTokensField`).

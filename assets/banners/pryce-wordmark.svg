@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2172" height="724" viewBox="0 0 2172 724" role="img">
+<title>Pryce · Wordmark and Seal</title>
+<g fill="#fff1d5" fill-rule="evenodd" transform="translate(162 220) skewX(-10.5)">
+  <!-- P -->
+  <path d="M0 0 H62 A52 52 0 0 1 62 104 H33 V160 H0 Z M33 30 V74 H60 A22 22 0 0 0 60 30 Z"/>
+  <!-- r -->
+  <path transform="translate(122 0)" d="M0 44 H29 V60 C38 48 51 42 68 42 H74 V72 H63 C43 72 31 83 31 104 V160 H0 Z"/>
+  <!-- y -->
+  <path transform="translate(194 0)" d="M0 44 H33 L56.5 109 L83 44 H116 L50 206 H17 L39 152 Z"/>
+  <!-- c -->
+  <path transform="translate(310 0)" d="M107.3 65 A60 60 0 1 0 107.3 139 L83.6 120.5 A30 30 0 1 1 83.6 83.5 Z"/>
+  <!-- e -->
+  <path transform="translate(428 0)" d="M107.3 139 A60 60 0 1 1 118.8 114 H31.4 A31 31 0 0 0 84.4 121.1 Z M31.4 90 H88.6 A31 31 0 0 0 31.4 90 Z"/>
+</g>
+<g transform="translate(716 316)">
+  <rect x="2" y="2" width="60" height="60" rx="5" fill="#c34430"/>
+  <rect x="7" y="7" width="50" height="50" rx="2.5" fill="none" stroke="#fff1d5" stroke-width="2.6"/>
+  <path d="M34 12L40 17L39 24L34 27L28 24L28 17Z" fill="#fff1d5"/>
+  <path d="M27 29H39L48 34L45 39L39 36L45 49L39 51L33 41L27 51L21 49L27 36L18 40L15 35Z" fill="#fff1d5"/>
+  <path d="M17 16L19 20L23 22L19 24L17 28L15 24L11 22L15 20Z" fill="#fff1d5"/>
+</g>
+</svg>

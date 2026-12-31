@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" fill="#102f4b" stroke-linejoin="round" stroke-linecap="round" role="img">
+<title>Pryce · Swinub and Ice Figurine</title>
+<defs><clipPath id="pryce-field"><circle cx="128" cy="128" r="118"/></clipPath></defs>
+<circle cx="128" cy="128" r="126" fill="#fff1d5"/>
+<circle cx="128" cy="128" r="121" fill="none" stroke="#102f4b" stroke-width="6"/>
+<g clip-path="url(#pryce-field)">
+<g transform="translate(132 46) scale(1.05)">
+<path d="M0-11C1.2-3 2.5-1.2 10 0 2.5 1.2 1.2 3 0 11-1.2 3-2.5 1.2-10 0-2.5-1.2-1.2-3 0-11Z" fill="#427893"/>
+</g>
+<path d="M-6 168L34 140L80 158L132 140L184 158L226 138L262 168V256H-6Z" fill="#ccdad4"/>
+<path d="M-6 194Q64 176 128 182T262 194V256H-6Z" fill="#427893"/>
+<path d="M-6 212Q68 198 132 204T262 214V256H-6Z" fill="#214c69"/>
+
+<!-- Cloaked miniature sculpted Ice Figurine striding cleanly in front of Swinub -->
+<g transform="translate(52 112) scale(-0.92 0.92)">
+  <path d="M2-62L17-51L16-35L8-27L27-18L22-7L11-11L22 23L13 28L16 55L5 57L-2 29L-13 54L-24 49L-12 21L-20 14L-14-10L-29-1L-33-11L-9-28L-15-38L-14-51Z" fill="#fff1d5" stroke="#fff1d5" stroke-width="11"/>
+  <path d="M-10-26L8-26L26-18L21-7L10-11L21 22L12 27L15 54L5 56L-2 28L-13 53L-23 48L-11 20L-19 13L-13-10L-28-1L-32-10Z" fill="#92b4bd" stroke="#102f4b" stroke-width="5.6"/>
+  <path d="M0-26L8-26L26-18L21-7L10-11L21 22L12 27L15 54L5 56L-2 28Z" fill="#427893"/>
+  <path d="M-10-26L8-26L26-18L21-7L10-11L21 22L12 27L15 54L5 56L-2 28L-13 53L-23 48L-11 20L-19 13L-13-10L-28-1L-32-10Z" fill="none" stroke="#102f4b" stroke-width="5.6"/>
+  <path d="M1-62L16-51L15-35L1-25L-14-36L-13-51Z" fill="#ccdad4" stroke="#102f4b" stroke-width="5.6"/>
+  <path d="M1-62L16-51L15-35L1-25Z" fill="#427893"/>
+  <path d="M1-62L16-51L15-35L1-25L-14-36L-13-51Z" fill="none" stroke="#102f4b" stroke-width="5.6"/>
+</g>
+
+<!-- Stylized woodblock Swinub in Pory Atlas frost-indigo & vermilion palette -->
+<g transform="translate(12 10)">
+  <path d="M58 152C58 106 90 72 136 72C178 72 204 102 214 148L224 166L238 175L218 179L226 190L200 187L188 196L176 189L166 196L156 190C128 195 78 195 64 178C59 172 58 162 58 152Z" fill="#fff1d5" stroke="#fff1d5" stroke-width="11"/>
+  <path d="M58 152C58 106 90 72 136 72C178 72 204 102 214 148L224 166L238 175L218 179L226 190L200 187L188 196L176 189L166 196L156 190C128 195 78 195 64 178C59 172 58 162 58 152Z" fill="#92b4bd" stroke="#102f4b" stroke-width="6.4"/>
+  <path d="M64 176C102 180 164 162 204 120L214 148L224 166L238 175L218 179L226 190L200 187L188 196L176 189L166 196L156 190C128 195 78 195 64 176Z" fill="#427893"/>
+  <!-- Forehead wedge + 3 sharp tapered rear stripes in Prussian indigo -->
+  <path d="M112 74C96 81 84 95 77 115L93 95L120 77Z" fill="#102f4b"/>
+  <path d="M172 82C152 82 136 87 124 98C142 97 162 96 185 98Z" fill="#102f4b"/>
+  <path d="M198 106C176 104 154 108 139 118C159 118 180 120 206 125Z" fill="#102f4b"/>
+  <path d="M210 134C188 130 166 132 150 140C172 143 194 148 216 155Z" fill="#102f4b"/>
+  <path d="M58 152C58 106 90 72 136 72C178 72 204 102 214 148L224 166L238 175L218 179L226 190L200 187L188 196L176 189L166 196L156 190C128 195 78 195 64 178C59 172 58 162 58 152Z" fill="none" stroke="#102f4b" stroke-width="6.4"/>
+  <!-- Peaceful closed slit eyes -->
+  <path d="M60 156Q68 147 72 134" fill="none" stroke="#102f4b" stroke-width="5.6"/>
+  <path d="M92 126Q108 134 126 133" fill="none" stroke="#102f4b" stroke-width="6"/>
+  <!-- Tilted vermilion oval snout -->
+  <g transform="translate(86 158) rotate(-22)">
+    <ellipse cx="0" cy="0" rx="24.5" ry="16.5" fill="#c34430" stroke="#102f4b" stroke-width="5.6"/>
+    <ellipse cx="-7.5" cy="2" rx="3" ry="6" fill="#fff1d5"/>
+    <ellipse cx="5.5" cy="1" rx="3" ry="6" fill="#fff1d5"/>
+  </g>
+</g>
+</g>
+</svg>

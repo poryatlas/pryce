@@ -1,0 +1,98 @@
+# Pryce roadmap
+
+[Getting started](../README.md) · [Design](DESIGN.md) · [Configuration](CONFIG.md) · [T3 Code](T3_CODE.md) · [Artwork](ART.md)
+
+## Shipped
+
+No public release yet. The repository contains the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork, configuration examples, the Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md), and a [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md). The Rust CLI, starter packaging, CI and live acceptance runs are pending.
+
+## Platform strategy
+
+Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument passing and record formats portable from M1. Schedule native macOS and Windows parity for v0.4. [Path defaults and overrides](DESIGN.md#platform-defaults) apply from the first implementation of each platform.
+
+| Target | Start | Evidence required |
+| --- | --- | --- |
+| Linux x86_64 and aarch64 | v0.1 | Record architecture per build, test and live run. Verify XDG paths, Unix dispatch, private permissions and custom directories. |
+| WSL2 | v0.1 | Test separately in a real distribution, including shell-free T3 RPC, proxy fallback and Windows entries shadowing Linux launchers. |
+| macOS arm64, x64 best effort | v0.4 | Apple Silicon host runs, Application Support defaults, custom paths and Homebrew conflicts. |
+| Native Windows x64 | v0.4 | Real Windows Terminal and T3 runs, roaming config, local data, launcher refresh and ACL checks. |
+
+## Current goals
+
+| Version | User outcome | Status |
+| --- | --- | --- |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | Next |
+| v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
+| v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
+| v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
+| v1.0 | Install a verified standalone release with stable configuration and recovery instructions | Planned after P0 parity |
+
+### v0.1 · M1 · Daily Pi use on Linux and WSL2
+
+Ship in five testable steps. Each step retains the previous checks. Protect native state from the first write. Start Linux CI and count production Rust from the first Rust commit. The full P0 target is 4,000 LOC with a hard ceiling of 5,000, including later platform support. Review the budget at each step and cut scope before exceeding it.
+
+#### M1.1 · Launch a single native Profile
+
+- Scaffold the crate and four commands, a native Pi Profile, external executable lookup, launcher and locator. Deliver the [configuration guide](CONFIG.md) alongside the first working example.
+- Exercise custom config, data, tool and bin directories together. Launch by name and absolute path with no shell initialization or Pryce environment variables. Fail clearly on a missing locator, wrong owner or absent binary.
+- Compare argv, cwd, stdio and exit status with a fake host. Verify real Pi discovery and a fresh T3 Code RPC thread. Preserve the native root on clean, including after an interrupted first apply.
+
+#### M1.2 · Isolate accounts and concurrent projects
+
+- Implement six-layer precedence, provenance and model-to-account bindings. Test two Profiles, pre-existing native credentials that outrank explicit bindings, missing required credentials and an unselected route with no key. No silent account changes.
+- Run projects A and B concurrently with one Profile, a shared native login and different supported selections. Check nested roots, sibling paths, stale overlays after a base change, reapply and explicit unregistration. Verify that launch never rewrites shared settings. Reject a different config claiming the same data root and Profile, including after clean.
+- Check shared non-secret environment values, Profile overrides and removals. Keep transport variables intact. Verify that project settings cannot introduce a new identity, endpoint, command or secret.
+
+#### M1.3 · Handle network setup and installation
+
+- Exercise ordered TCP fallback, argv-based helpers, one-shot overrides, timeout budgets and explicit direct mode. Test the default failure policy, inherited and disabled proxies, and sanitized diagnostics.
+- Check `apply --install` with a fake installer offline and the official upstream channel through a configured proxy in a separate live run. Dry runs and launches never install.
+- Record dispatch-only p50/p95 with probes off. Report helper time, probe time and complete launch latency separately, including unavailable candidates.
+
+#### M1.4 · Load assets and check T3 Code settings
+
+- Verify multi-provider selection, native compatibility fields, Skills, Rules, Prompts and native MCP. Remove an optional credential after publication and prove no account substitution occurs. Record Pi's per-field support for add, replace, remove and reset. Reject unsupported project changes.
+- Deliver the minimal offline starter with `env-audit`, `configure-env` and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md), the reference example for the [Skill and Playbook authoring guide](SKILLS.md). Use the editable global manifest. No new CLI command or Rust adapter.
+- Use synthetic [T3 settings](T3_CODE.md) for a managed Pi launcher, two selected providers and an unselected instance. Check Command, shared environment variables, proxy conflicts and an intentional exception. Require redaction, `SKIP` for excluded instances, `MISSING` for confirmed omissions and `UNKNOWN` for unavailable evidence.
+- Require one grouped checklist with manual steps and per-instance exceptions. Recheck a corrected fixture to show resolved differences and retain any unknowns. Both Skills must leave files, provider settings, services and threads untouched even with write access. Test live Pi launch separately in M1.1.
+
+#### M1.5 · Diagnose, recover and release
+
+- Test bare listing, `show`, `--json`, `--version`, field sources, exact login hints, PATH conflicts, empty JSON and one actionable remedy per blocker. Edit a source without applying, detect `outdated`, preview, reapply and verify `current`. Check invalid sources and missing outputs independently.
+- Interrupt each publication step, recover one Profile with `apply <profile> --restore`, verify unaffected Profiles and retry. Interleave launch with apply, restore and clean. Require a coherent generation or a clear failure. Repeat apply without rotating backups. Preserve unmanaged preferences, user-replaced files, source config, logins and sessions during recovery and cleanup.
+- Record offline fixtures, Linux and WSL2 host versions, terminal and T3 smoke results and CI separately. Do not mark an untested platform or write path as verified.
+
+### v0.2 · M2 · Three hosts and the shared library
+
+1. **OMP** — Verify native named profiles, actual state paths, `models.yml`, model roles, task instructions, MCP and process-only `--config` overlays.
+2. **DSH** — Verify `DSH_HOME`, one supported `cordis.patch.yml` template, sub-agent roles and MCP. Compare effective configuration for independent `--patch` files, including preservation of unrelated fields within replaced rows.
+3. **Library** — Reuse the M1 audit and guidance Skills with Playbooks for Codex CLI, Claude Code, AGY, zsh, tmux, rex, Neovim and generic proxy checks. Expand the starter with reusable Skills, Rules and Prompts. Test a binary-only installation with no source checkout, a removed manifest entry, existing user edits and local Markdown overrides.
+
+**Exit gate** — Record golden fixtures and Linux/WSL2 live checks per host. Repeat concurrent A/B isolation, credential conflicts, shared asset filtering, unsupported operations and safe cleanup for each. For each new tool, exercise its Playbook with both shared Skills on synthetic settings. Verify a read-only audit, actionable manual guidance and a recheck that distinguishes corrected fields from unobservable ones. Confirm zero commercial or T3 Rust adapters and the P0 ceiling.
+
+### v0.3 · P1 · Optional observation
+
+- **P1.1** — Opt-in wait-and-record wrapper. Verify terminal and T3 RPC/ACP streams, signals, exit codes, interrupted records and direct Unix `exec` with recording off.
+- **P1.2** — Read-only `ps`, process trees, resource use, suspected orphans and explicit native approval signals. Never kill processes or infer approvals from CPU activity.
+- **P1.3** — `stats` and `session-retro` use sanitized event summaries for model, project and Profile usage, errors and measurable inefficiency signals. Add optional local Codex and Claude Code process and log readers independently.
+
+**Exit gate** — Test builds with and without `observe`, keep P1 within its separate 1,500–2,000 LOC budget and verify P0 works alone. Do not store chat bodies or invent prices. Unsupported log formats return `unknown` per source. Reader coverage cannot block P0 platform delivery.
+
+### v0.4 · M4 · Native platforms and migration
+
+- **Windows** — Refresh hardlinks or managed copies across volumes, resolve supported npm/Bun shims without `cmd.exe`, handle long paths, PowerShell proxy helpers and private ACLs. Verify native T3 launch. Check Job Object and Ctrl-C behavior separately for the optional wrapper.
+- **macOS** — Verify Apple Silicon builds, native paths, Homebrew conflicts, proxy setup, terminal and T3 launches. Test optional process inspection with `sysinfo` on both platforms.
+- **Migration** — Add platform Playbooks and `docs/MIGRATION.md`. Clone the same base config, run `init` to identify missing local bindings and tools, then repeat `show → apply → launch → clean` on each platform without moving native credentials.
+
+**Exit gate** — Run Linux, macOS and Windows CI plus real WSL2 and native host checks. Report P0 and optional observation results separately. Verify the total P0 budget again.
+
+### v1.0 · Stable distribution
+
+Publish standalone Linux x64/arm64, macOS arm64 and Windows x64 binaries with checksums and versioned passive assets. Verify clean installs, upgrades, recovery and Bash, Zsh, Fish and PowerShell completions. Document schema v1 compatibility and release procedures in `docs/RELEASE.md`. Include the [MIT License](../LICENSE) and check [artwork credits](credits.md#reuse) for any distributed assets. Publish the Pory Atlas entry after release verification.
+
+## Under consideration
+
+- Hidden-input setup for local secrets if manual editing becomes a recurring problem.
+- Explicit external connectivity testing via `show --live` if local reachability proves insufficient.
+- Homebrew, Scoop or WinGet distribution after the standalone release is stable.
+- Revisit an explicit `run` command only if real orchestrators cannot use an absolute launcher path. It remains outside the four-command P0 contract.
