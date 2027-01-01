@@ -2,7 +2,9 @@
 
 [Design](DESIGN.md#8-playbooks-and-t3-code) · [T3 Code example](T3_CODE.md) · [Roadmap](ROADMAP.md)
 
-**Status** — The two Markdown Skills and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) are available for standalone use. Starter packaging and the other Playbooks are planned.
+The [offline Starter](CONFIG.md#start-with-the-offline-starter) packages the two Markdown Skills and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md). The same files work as standalone guidance. Other Playbooks are planned in M2.
+
+The [two-round T3 example](T3_CODE.md#one-check-across-multiple-instances) records the synthetic settings exercise for this workflow, including what changed between views and what remained `UNKNOWN`.
 
 ## What to add for a new tool
 
@@ -15,13 +17,13 @@ Add one English Markdown Playbook describing the tool's settings. Reuse the two 
 | `library/playbooks/<category>/<tool>.md` | Define applicable targets, evidence, comparisons, manual instructions and verification for one tool. |
 | `<config_dir>/playbooks/<category>/<tool>.local.md` | Optionally record machine-specific expectations, selected instances and exceptions. Keep this private. |
 
-All Playbooks covered by this standard are **read-only checks and manual guidance**. They never write settings, install tools, restart services, start agents or alter sessions. Keep them passive even when a client has write access. No product-specific Rust adapter, CLI command, executable helper or duplicate Skill is needed.
+All Playbooks covered by this standard are **read-only checks and manual guidance**. They never write settings, install tools, restart services, start agents or alter sessions. Keep them passive even when a client has write access. Markdown defines the agent workflow. The client controls actual tool access. No product-specific Rust adapter, CLI command, executable helper or duplicate Skill is needed.
 
 ### Coverage plan
 
 | Playbook ID | Start with | Delivery |
 | --- | --- | --- |
-| `orchestrators/t3-code` | Server and launcher selection, shared provider variables, proxy conflicts and instance exceptions | Reference available, M1 starter |
+| `orchestrators/t3-code` | Server and launcher selection, shared provider variables, proxy conflicts and instance exceptions | Reference available, M1.4 Starter |
 | `agents/codex`, `agents/claude-code`, `agents/agy` | One Playbook each. Identify the chosen installation, supported settings surface, visible model preferences and environment overrides where documented | M2 |
 | `shell/zsh`, `terminal/tmux`, `terminal/rex`, `editor/neovim` | Static declarations, where they apply and how to verify a new session without executing startup files during audit | M2 |
 | `network/proxy` | Shared proxy expectations, bypass lists and conflicting variable names across selected tools | M2 |
@@ -32,7 +34,7 @@ Verify each product's own documentation before publishing field names. When a se
 
 - Use lowercase, hyphenated IDs. The Playbook ID is its path relative to `library/playbooks/` without `.md`. Keep IDs stable across product display-name changes.
 - A reusable Skill lives at `library/skills/<name>/SKILL.md`. Its YAML front matter contains a matching `name` and a short `description` stating the task and when to use it. Keep the body independent of any one product. Add a Skill only for a distinct workflow reusable across tools.
-- For standalone use, supply the selected Playbook, the relevant Skill and sanitized evidence. In M1 the editable L1/L2 manifest selects content. Installation alone never selects every provider. Merge these entries into the existing lists.
+- For standalone use, supply the selected Playbook, the relevant Skill and sanitized evidence. For use through a Profile, select content in L1/L2 `[common]` and apply. The two published Starter Skills refer to selected Playbooks relative to their own published paths. Invoke the Playbook by ID and scope the audit to the requested targets. Merge these entries into existing lists and reapply the Profile after changing the selection or editing selected text. Use non-sensitive UTF-8 files in the [config asset layout](CONFIG.md#select-assets-for-a-profile-and-its-projects).
 
 ```toml
 [common]
