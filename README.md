@@ -28,7 +28,7 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.1 development build** — Manage one native Pi Profile on Linux or WSL2. The Markdown Skills and T3 Code Playbook are available independently. WSL2 checks verified terminal launch and direct Pi RPC, followed by model discovery and a fresh Pi RPC session from T3 Code using a loopback test endpoint. Native Linux and this candidate’s remote CI remain pending. [Verification record](docs/ROADMAP.md#m11--launch-a-single-native-profile).
+> **M1.2 development build** — Pi Profiles on Linux and WSL2 support named accounts, non-secret environment settings and per-project model choices. On WSL2 x86_64, two projects made parallel direct Pi RPC requests with different initial models. A separate T3 Code run discovered the managed model and received the expected streaming reply in a fresh Pi RPC session. Both runs used loopback endpoints and synthetic credentials. [Verification record](docs/ROADMAP.md#m12--isolate-accounts-and-concurrent-projects).
 
 Pryce publishes a named launcher for the same **Profile** from a terminal or T3 Code. Each Profile, such as `pi-work`, gives Pi its own directory for native login, preferences and sessions.
 
@@ -56,6 +56,8 @@ Relative paths in `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` start 
 
 Use real directory components for configuration and Pryce-managed directories. The external Pi executable entry may be a symlink.
 
+Leave model selection to Pi to keep its native defaults, or select a published model using native login or an explicit credential reference. Register project model choices with `pryce apply pi-work --project .` at each project root. The closest registration uses an enabled model on the Profile's default account. [Six-layer configuration and project walkthrough](docs/CONFIG.md#m12-layered-configuration).
+
 ## Check T3 Code provider settings
 
 Use the [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) with the same two Skills planned for Codex CLI and AGY. [`env-audit`](library/skills/env-audit/SKILL.md) compares launcher paths, shared variables and proxy settings across selected instances. [`configure-env`](library/skills/configure-env/SKILL.md) groups common fixes and lists individual exceptions. Edit the settings in T3 Code and ask for a recheck. Neither Skill writes T3 settings or restarts services.
@@ -64,12 +66,12 @@ For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The l
 
 ## Clean and recover
 
-- Repeating an identical apply leaves the publication untouched. For a changed publication or an interrupted apply, run `clean` with the original configuration before applying again. Clean before moving directories.
-- `clean` removes only matching, registered artifacts and preserves the owner record, native roots (login, history and preferences), tools and source configuration. If it finds user replacements, it leaves them in place, reports the conflicts and exits nonzero.
+- Reapply config changes at the same paths with `apply`. Before moving published paths, after an interrupted publication, or to repair a missing managed Pi provider row, run Profile-wide `clean` with the original configuration, then apply again. Native roots and ownership survive clean. [Recovery steps](docs/CONFIG.md#recover-and-republish).
+- For a missing or stale project overlay, use the apply command printed by the launcher. `clean --project .` unregisters only the exact root and preserves a conflicting overlay and its registration. Profile-wide clean removes other matching outputs and keeps the conflict on record. Move the reported overlay aside and rerun the same clean before republishing. [Project recovery](docs/CONFIG.md#check-what-will-actually-run).
 
 ## Planned scope
 
-Projects, account and environment overrides, proxies, installer and starter options, JSON output, bare listing and snapshot restore are planned work. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands, a 4,000-line production target and a hard limit of 5,000. Optional observation is a later milestone.
+Proxy selection and installation are planned for M1.3, assets and starter options for M1.4, and JSON output, bare listing and snapshot restore for M1.5. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands, a 4,000-line production target and a hard limit of 5,000. Optional observation is a later milestone.
 
 ## Documents
 

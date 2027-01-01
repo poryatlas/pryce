@@ -1,6 +1,7 @@
 use crate::{
     Result,
     fs::{self, Dir},
+    resolve::{Accounts, Catalog, Environment, ModelList, Settings},
     valid_name,
 };
 use serde::Deserialize;
@@ -23,13 +24,14 @@ pub struct Command {
     pub action: Action,
     pub name: String,
     pub config: Option<PathBuf>,
+    pub project: Option<PathBuf>,
     pub dry_run: bool,
 }
 
 impl Command {
     pub fn parse(args: &[OsString]) -> Option<Self> {
         let mut args = args.iter().peekable();
-        let mut config = None;
+        let (mut config, mut project) = (None, None);
         if args.next_if(|arg| *arg == "--config-dir").is_some() {
             config = Some(config_arg(args.next()?)?);
         }
@@ -44,6 +46,9 @@ impl Command {
         while let Some(arg) = args.next() {
             match arg.to_str()? {
                 "--config-dir" if config.is_none() => config = Some(config_arg(args.next()?)?),
+                "--project" if action != Action::Init && project.is_none() => {
+                    project = Some(config_arg(args.next()?)?)
+                }
                 "--dry-run" if matches!(action, Action::Apply | Action::Clean) && !dry_run => {
                     dry_run = true
                 }
@@ -67,6 +72,7 @@ impl Command {
             action,
             name: name?,
             config,
+            project,
             dry_run,
         })
     }
@@ -77,34 +83,59 @@ fn config_arg(arg: &OsString) -> Option<PathBuf> {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Empty {}
+#[serde(default, deny_unknown_fields)]
+pub struct Global {
+    pub common: Settings,
+    pub hosts: Hosts<Settings>,
+    pub models: Catalog,
+}
 
 #[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Local {
+#[serde(default, deny_unknown_fields)]
+pub struct Local {
     data_dir: Option<PathBuf>,
     tools_dir: Option<PathBuf>,
     bin_dir: Option<PathBuf>,
-    hosts: Option<Hosts>,
+    pub common: Settings,
+    pub hosts: Hosts<Pi>,
+    pub models: Catalog,
+    pub accounts: Accounts,
+    pub env: Environment,
+    pub unset_env: Vec<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Hosts {
-    pi: Option<Pi>,
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Hosts<T: Default> {
+    pub pi: T,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Pi {
+pub struct Pi {
     executable: Option<PathBuf>,
+    pub model: Option<String>,
+    pub models: Option<ModelList>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Profile {
+pub struct Profile {
     host: String,
+    #[serde(default)]
+    pub settings: Settings,
+    #[serde(default)]
+    pub models: Catalog,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProfileLocal {
+    pub settings: Settings,
+    pub models: Catalog,
+    pub accounts: Accounts,
+    pub env: Environment,
+    pub unset_env: Vec<String>,
 }
 
 pub struct Paths {
@@ -179,7 +210,7 @@ fn data_dir(config: &Path, local: &Local) -> Result<PathBuf> {
     }
 }
 
-fn read_toml<T: for<'de> Deserialize<'de>>(
+pub fn read_toml<T: for<'de> Deserialize<'de>>(
     dir: &Path,
     name: &str,
     label: &str,
@@ -208,7 +239,7 @@ fn local(config: &Path) -> Result<Local> {
         config,
         "config.local.toml",
         "config.local.toml",
-        "Use only data_dir, tools_dir, bin_dir and [hosts.pi] executable in M1.1.",
+        "Check machine paths, [hosts.pi] executable, models, accounts and environment settings.",
     )
     .map(Option::unwrap_or_default)
 }
@@ -222,27 +253,34 @@ pub fn clean_data(config: &Path) -> Result<PathBuf> {
     data_dir(config, &local)
 }
 
-pub fn load(config: &Path, name: &str) -> Result<Paths> {
-    read_toml::<Empty>(
+pub fn layers(config: &Path, name: &str) -> Result<(Global, Local, Profile, ProfileLocal)> {
+    let global = read_toml::<Global>(
         config,
         "config.toml",
         "config.toml",
-        "Keep this file empty or commented in M1.1.",
-    )?;
+        "Use [common], [hosts.pi] and [models] for shared settings.",
+    )?
+    .unwrap_or_default();
     let local = local(config)?;
     let profiles = config.join("profiles");
     let profile: Profile = read_toml(&profiles, &format!("{name}.toml"), "Profile TOML",
-        "Set only host = \"pi\" in the Profile.")?
+        "Set host = \"pi\" and check [settings] and [models].")?
         .ok_or("Profile configuration is missing. Run 'pryce init <profile> --host pi' with the selected config directory.")?;
     if profile.host != "pi" {
         return Err("unsupported Profile host. Set host = \"pi\" in the Profile TOML.".into());
     }
-    read_toml::<Empty>(
+    let profile_local = read_toml::<ProfileLocal>(
         &profiles,
         &format!("{name}.local.toml"),
         "Profile local TOML",
-        "Remove the unsupported local settings for M1.1.",
-    )?;
+        "Check [settings], [models], [accounts] and environment settings.",
+    )?
+    .unwrap_or_default();
+    Ok((global, local, profile, profile_local))
+}
+
+pub fn load(config: &Path, name: &str) -> Result<Paths> {
+    let (_, local, _, _) = layers(config, name)?;
     let data = data_dir(config, &local)?;
     let tools = match local.tools_dir {
         Some(path) => resolve(&path, config, "tools_dir")?,
@@ -252,10 +290,7 @@ pub fn load(config: &Path, name: &str) -> Result<Paths> {
         Some(path) => resolve(&path, config, "bin_dir")?,
         None => normalize(&home()?.join(".local/bin"), "default bin directory")?,
     };
-    let executable = local
-        .hosts
-        .and_then(|hosts| hosts.pi)
-        .and_then(|pi| pi.executable);
+    let executable = local.hosts.pi.executable;
     let explicit_pi = executable.is_some();
     let pi = match executable {
         Some(path) => resolve(&path, config, "[hosts.pi] executable")?,

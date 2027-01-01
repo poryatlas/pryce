@@ -28,7 +28,7 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · 卡吉雪夜石台上，坐轮椅的古柳老人靛蓝木刻剪影持杖驱动三具半透明冰雕（姐姐蓝与弟弟银追逐蹦跳的信使鸟冰雕），身旁卧着冰霜换色小山猪">
 </p>
 
-> **M1.1 开发版** — 支持在 Linux 或 WSL2 上管理单个原生 Pi Profile。Markdown Skills 和 T3 Code Playbook 可独立使用。WSL2 先验证了终端启动和直接调用 Pi RPC，随后用仅限回环的测试端点验证了 T3 Code 发现模型并新建 Pi RPC 会话。原生 Linux 与当前候选版的远端 CI 均待验证。[验证记录](docs/ROADMAP.md#m11--launch-a-single-native-profile)。
+> **M1.2 开发版** — Linux 和 WSL2 上的 Pi Profile 支持具名账户、非敏感环境变量和按项目选择模型。WSL2 x86_64 实测中，两个项目用不同的初始模型并发直连 Pi RPC。独立的 T3 Code 实测发现了受管模型，并在新建的 Pi RPC 会话中收到预期的流式回复。两次实测均使用回环端点和合成凭据。[验证记录](docs/ROADMAP.md#m12--isolate-accounts-and-concurrent-projects)。
 
 Pryce 为 **Profile** 发布具名启动入口，终端和 T3 Code 可使用同一个入口。每个 Profile（例如 `pi-work`）都有独立的 Pi 目录，供 Pi 保存原生登录态、偏好和会话。
 
@@ -56,6 +56,8 @@ cargo test --locked
 
 配置和 Pryce 托管目录的各级路径须为真实目录。外部 Pi 的可执行入口可以是软链接。
 
+可由 Pi 沿用原生模型默认值，也可发布初始模型选择，使用原生登录或显式凭据引用。在各项目根目录执行 `pryce apply pi-work --project .` 以注册模型选择。启动时匹配最近的已注册根目录，所选模型必须已启用且与 Profile 默认模型同账户。[六层配置与项目操作示例](docs/CONFIG.md#m12-layered-configuration)。
+
 ## 检查 T3 Code 的 Provider 设置
 
 [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) 配合两份通用 Skill 使用，后续 Codex CLI 和 AGY 也会复用。[`env-audit`](library/skills/env-audit/SKILL.md) 可一次检查多个实例的启动路径、共享变量和代理设置，全程只读。[`configure-env`](library/skills/configure-env/SKILL.md) 汇总通用修改步骤，单独列出各实例的例外。你在 T3 Code 里改完后可以再复查。两份 Skill 都不会写入 T3 设置或重启服务。
@@ -64,12 +66,12 @@ cargo test --locked
 
 ## 清理与恢复
 
-- 重复应用同一配置不会改写发布产物。发布内容有变化或应用中断时，先用原配置执行 `clean`，再执行 `apply`。移动目录前先清理。
-- `clean` 仅移除与登记信息匹配的产物，保留归属记录、原生运行目录（含登录态、历史和偏好）、工具和源配置。遇到用户替换的文件时会跳过并保留，报告冲突并以非零状态退出。
+- 路径固定时，配置变更可直接用 `apply` 发布。移动已发布路径前、发布中断后，或修复缺失的受管 Pi provider 条目时，先用原配置清理整个 Profile，再重新发布。`clean` 保留原生运行目录和归属记录。[恢复步骤](docs/CONFIG.md#recover-and-republish)。
+- 项目覆盖文件缺失或过期时，执行启动入口报错中给出的发布命令。`clean --project .` 只注销该根目录的登记，遇到冲突会保留原文件和登记。清理整个 Profile 时仍会移除其他匹配产物，并保留冲突记录。先移走报错所指的覆盖文件，再执行同一条清理命令，然后重新发布。[项目恢复步骤](docs/CONFIG.md#check-what-will-actually-run)。
 
 ## 后续计划
 
-项目覆盖、账号和环境覆盖、代理、安装与 starter 选项、JSON 输出、裸命令列举及快照恢复留待后续。Rust 宿主适配器仅限 `pi`、`omp` 和 `dsh`。P0 保留四个管理命令，生产代码目标 4,000 行，硬上限 5,000 行。可选观测属于后续里程碑。
+代理选择与安装计划于 M1.3，资产与 starter 选项计划于 M1.4，JSON 输出、裸命令列举及快照恢复计划于 M1.5。Rust 宿主适配器仅限 `pi`、`omp` 和 `dsh`。P0 保留四个管理命令，生产代码目标 4,000 行，硬上限 5,000 行。可选观测属于后续里程碑。
 
 ## 文档索引
 

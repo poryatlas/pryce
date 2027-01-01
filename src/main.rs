@@ -7,7 +7,13 @@ mod config;
 #[cfg(target_os = "linux")]
 mod fs;
 #[cfg(target_os = "linux")]
+mod pi;
+#[cfg(target_os = "linux")]
 mod profile;
+#[cfg(target_os = "linux")]
+mod project;
+#[cfg(target_os = "linux")]
+mod resolve;
 
 #[cfg(target_os = "linux")]
 type Result<T> = std::result::Result<T, String>;
@@ -18,14 +24,14 @@ const HELP: &str = "Pryce — configuration and assets for AI developer environm
 Usage:
   pryce [--help | --version]
   pryce init <profile> --host pi [--no-input]
-  pryce show <profile>
-  pryce apply <profile> [--dry-run]
-  pryce clean <profile> [--dry-run]
+  pryce show <profile> [--project <path>]
+  pryce apply <profile> [--dry-run] [--project <path>]
+  pryce clean <profile> [--dry-run] [--project <path>]
 
 On Linux and WSL2, pass --config-dir <path> before or after any command.
 Provide an external Pi executable at <tools_dir>/pi/current/bin/pi or set
 [hosts.pi] executable in config.local.toml.
-Run clean before applying changed configuration or recovering an interrupted publication.";
+Run clean before changing published paths or recovering an interrupted publication.";
 
 #[cfg(not(target_os = "linux"))]
 const HELP: &str = "Pryce — configuration and assets for AI developer environments

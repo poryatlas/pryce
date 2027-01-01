@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "pi_launcher/m1_2.rs"]
+mod m1_2;
+
 const PRYCE: &str = env!("CARGO_BIN_EXE_pryce");
 const PROFILE: &str = "pi-work";
 const PROFILE_TOML: &str = "profiles/pi-work.toml";
@@ -817,11 +820,19 @@ const PRIVATE_FIXTURE_VALUE: &str = "synthetic-private-value-for-pryce-tests";
 #[test]
 fn unsupported_toml_is_rejected_without_writes_or_input_echo() {
     for (path, section, field) in [
-        ("config.toml", "[common]\n", "model"),
-        ("profiles/pi-work.local.toml", "[settings]\n", "model"),
+        ("config.toml", "[common]\n", "unknown_setting"),
+        (
+            "profiles/pi-work.local.toml",
+            "[settings]\n",
+            "unknown_setting",
+        ),
         ("config.local.toml", "", "extra_field"),
-        ("config.local.toml", "[accounts.fixture]\n", "key_env"),
-        ("config.local.toml", "[env]\n", "SECRET_FIXTURE"),
+        (
+            "config.local.toml",
+            "[accounts.fixture]\n",
+            "unknown_binding",
+        ),
+        ("config.local.toml", "[env]\n", "OPENAI_API_KEY"),
         ("config.local.toml", "[proxies.fixture]\n", "endpoint"),
         ("config.local.toml", "[hosts.omp]\n", "executable"),
         (PROFILE_TOML, "", "host"),
@@ -876,7 +887,15 @@ fn cli_misuse_exits_two_before_writing() {
         &["apply", PROFILE, "--install"],
         &["init", PROFILE, "--host", "pi", "--starter"],
         &["apply", PROFILE, "--restore"],
-        &["show", PROFILE, "--project", PRIVATE_FIXTURE_VALUE],
+        &["show", PROFILE, "--project"],
+        &[
+            "init",
+            PROFILE,
+            "--host",
+            "pi",
+            "--project",
+            PRIVATE_FIXTURE_VALUE,
+        ],
         &["show"],
         &["clean"],
     ] {

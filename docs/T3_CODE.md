@@ -8,9 +8,19 @@ On the Linux or WSL2 system running Pi for T3, follow the publication steps for 
 
 In **Settings → Providers**, the managed Pi instance's **Command** uses that absolute launcher path. For WSL2, use the path inside the selected distribution. Leave execution mode, session selection and transport arguments to T3. The launcher runs without shell initialization or caller-supplied `PRYCE_*` variables and uses Unix `exec` to preserve Pi's protocol streams. Pryce leaves T3 settings under your control. [T3 installation](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md) · [Pi provider setup](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-pi.md).
 
-On WSL2 x86_64, an isolated T3 Code 0.1.18 instance used the absolute `pi-work` launcher path to start Pi 1.12.0 through Pryce. With synthetic configuration and a loopback-only endpoint serving a fixed reply, T3 reported the Pi provider as `ready` and `authenticated` and discovered one test model, excluding the `default` alias. A new T3 thread started a fresh native Pi RPC session and received the exact expected reply from the streaming endpoint on the first attempt.
+In the M1.1 check on WSL2 x86_64, an isolated T3 Code 0.1.18 instance used the absolute `pi-work` launcher path to start Pi 1.12.0 through Pryce. With synthetic configuration and a loopback-only endpoint serving a fixed reply, T3 reported the Pi provider as `ready` and `authenticated` and discovered one test model, excluding the `default` alias. A new T3 thread started a fresh native Pi RPC session and received the expected streaming reply on the first attempt.
 
 `pryce clean` preserved the native Pi session history, and the temporary services were shut down. The run used no real credentials or cloud inference and left the user's provider settings untouched. The Markdown settings check is independent of this live run. [M1.1 verification record](ROADMAP.md#m11--launch-a-single-native-profile).
+
+### Managed models and projects
+
+With M1.2, a registered project's model follows the working directory of the launched Pi process. Apply the exact project root on the server. For a missing or stale closest overlay, run the launcher error's apply command on that server. It carries the exact project and published paths. For an overlay conflict, move the reported `overlay.json` aside before retrying. [Project setup and recovery](CONFIG.md#check-what-will-actually-run).
+
+The launcher supplies the published initial model and provider when one is configured. For that mode, remove caller overrides of `--provider`, `--model`, `--models` and `--api-key` before the argument separator `--`. The launcher always reserves `--agent-dir` before that separator. Keep T3's mode, session and transport arguments. Pi handles subsequent model switching and session restores.
+
+An explicit `key_env` reference must be available to both the management command and the T3-launched process. A private `secrets.toml` in the owning config directory is another supported source. For routine native login, launch the Profile from your usual HOME so Pi saves the login in the same Profile root. [Account setup and recovery](CONFIG.md#choose-native-or-explicit-authentication).
+
+In the M1.2 check on WSL2 x86_64, a fresh private T3 Code 0.1.18 instance launched Pi 1.12.0 through `pi-work`. Pryce generated `models.json` for a synthetic `mode = "secret"` account. T3 reported `ready` and `authenticated`, discovered one concrete model and received the expected fixed streaming reply on the first request in a fresh Pi RPC session. Clean preserved one session history file and the native model file. The test ports were closed. The run used an isolated loopback endpoint with synthetic credentials and left user provider settings untouched. The concurrent direct Pi RPC check was a separate M1.2 run. [M1.2 verification record](ROADMAP.md#m12--isolate-accounts-and-concurrent-projects).
 
 ## Audit provider settings with Markdown
 
@@ -67,7 +77,7 @@ playbooks = ["orchestrators/t3-code"]
 skills = ["env-audit", "configure-env"]
 ```
 
-The planned `[env]` in `config.local.toml` supplies non-sensitive values to Pryce launchers and serves as a reference for independent T3 providers. M1.1 rejects these manifest and environment fields. For the current audit, supply the values in the request or Markdown override.
+The manifest is planned for M1.4. For an audit today, supply expectations in the request or Markdown override. M1.2 already supports `[env]` in `config.local.toml` for non-sensitive values in Pryce-launched processes. Those values can serve as an audit reference for independent T3 providers. [Layered configuration](CONFIG.md#m12-layered-configuration).
 
 ```toml
 [env]

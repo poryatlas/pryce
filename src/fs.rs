@@ -15,7 +15,7 @@ use std::{
 };
 
 const NONBLOCK: i32 = 0o4000;
-const FILE_LIMIT: u64 = 256 * 1024;
+pub const FILE_LIMIT: u64 = 256 * 1024;
 
 unsafe extern "C" {
     fn renameat2(
@@ -158,17 +158,33 @@ pub fn mkdir(path: &Path) -> io::Result<()> {
     DirBuilder::new().mode(0o700).create(path)
 }
 
-pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub fn open_regular(path: &Path) -> io::Result<Option<File>> {
     let Some(metadata) = optional(fs::symlink_metadata(path))? else {
         return Ok(None);
     };
     if !metadata.is_file() || metadata.len() > FILE_LIMIT {
         return Err(changed());
     }
+    open_checked(path, &metadata).map(Some)
+}
+
+pub fn file_identity(path: &Path) -> io::Result<Option<Identity>> {
+    optional(fs::symlink_metadata(path))?
+        .map(|metadata| {
+            metadata
+                .is_file()
+                .then(|| Identity::from(&metadata))
+                .ok_or_else(changed)
+        })
+        .transpose()
+}
+
+pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let Some(file) = open_regular(path)? else {
+        return Ok(None);
+    };
     let mut bytes = Vec::new();
-    open_checked(path, &metadata)?
-        .take(FILE_LIMIT + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(FILE_LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > FILE_LIMIT {
         return Err(changed());
     }
@@ -176,6 +192,9 @@ pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() as u64 > FILE_LIMIT {
+        return Err(io::Error::other("managed file exceeds the size limit"));
+    }
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

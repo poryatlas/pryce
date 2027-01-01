@@ -4,7 +4,7 @@
 
 ## Development status
 
-No tagged release yet. The [development build](../README.md#try-the-development-build) has help, version reporting and four management commands for one native Pi Profile on Linux and WSL2. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
+No tagged release yet. The [M1.2 development build](../README.md#try-the-development-build) extends the Linux/WSL2 Pi launcher with six-layer configuration, named accounts, non-secret environment settings and registered project model choices. It retains help, version reporting and four management commands. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
 
 The Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md) work with the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) independently of the binary. Starter packaging and full live acceptance remain open.
 
@@ -23,7 +23,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1 WSL2 terminal, direct RPC and T3 Code checks recorded. Native Linux and remote CI for this candidate are pending. |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.2 WSL2 x86_64 concurrent direct RPC, independent T3 Code RPC and M1.1 launcher compatibility recorded. |
 | v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
@@ -46,9 +46,12 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 
 #### M1.2 · Isolate accounts and concurrent projects
 
-- Implement six-layer precedence, provenance and model-to-account bindings. Test two Profiles, pre-existing native credentials that outrank explicit bindings, missing required credentials and an unselected route with no key. No silent account changes.
-- Run projects A and B concurrently with one Profile, a shared native login and different supported selections. Check nested roots, sibling paths, stale overlays after a base change, reapply and explicit unregistration. Verify that launch never rewrites shared settings. Reject a different config claiming the same data root and Profile, including after clean.
-- Check shared non-secret environment values, Profile overrides and removals. Keep transport variables intact. Verify that project settings cannot introduce a new identity, endpoint, command or secret.
+- **Implemented** — Resolve six layers with provenance, local accounts and non-secret environment settings. Pi native mode keeps native auth, and explicit mode supports custom `openai-completions` providers. Register projects by exact root and select the nearest registration at launch. Reapply stale overlays after a base change, and unregister projects individually. [Configuration walkthrough](CONFIG.md#m12-layered-configuration).
+- **Offline coverage** — Synthetic fixtures cover precedence, auth conflicts, missing required and optional keys, reserved environment names, argument forwarding, nested matches, stale overlays and exact unregistration. Record integrated offline results separately. [M1.2 Pi launcher tests](../tests/pi_launcher.rs).
+- **WSL2 x86_64 direct Pi RPC** — Two projects shared the `pi-work` native root and made concurrent RPC requests through external Pi 1.12.0 with different initial models. A fixed-reply endpoint on loopback in an isolated network verified synthetic authentication and both expected replies. Shared files stayed unchanged during launch, and `clean` preserved native state. The run used no real credentials or cloud models.
+- **WSL2 x86_64 T3 Code discovery and fresh RPC** — An independent private T3 Code 0.1.18 instance launched Pi 1.12.0 through `pi-work`. Pryce generated the model file for a synthetic `mode = "secret"` binding. T3 reported `ready` and `authenticated`, found one concrete model and received the expected fixed streaming reply to the first request in a fresh Pi RPC session. Clean preserved one session history file and the native model file. The test ports were closed. The run used an isolated loopback endpoint and left user provider settings untouched. [T3 Code live check](T3_CODE.md#managed-models-and-projects).
+- **WSL2 M1.1 publication compatibility** — After replacing the Pryce binary, existing M1.1 launchers ran by name and absolute path. Repeated apply preserved bytes and metadata. Clean preserved native state.
+- **Pending verification** — Native Linux, native ARM64 execution and remote CI.
 
 #### M1.3 · Handle network setup and installation
 
@@ -58,14 +61,14 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 
 #### M1.4 · Load assets and check T3 Code settings
 
-- Verify multi-provider selection, native compatibility fields, Skills, Rules, Prompts and native MCP. Remove an optional credential after publication and prove no account substitution occurs. Record Pi's per-field support for add, replace, remove and reset. Reject unsupported project changes.
+- Verify expanded provider compatibility, Skills, Rules, Prompts and native MCP. Retain the M1.2 requirement that a missing optional credential never triggers account substitution. Record Pi's per-field support for add, replace, remove and reset. Reject unsupported project changes.
 - Deliver the minimal offline starter with `env-audit`, `configure-env` and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md), the reference example for the [Skill and Playbook authoring guide](SKILLS.md). Use the editable global manifest. No new CLI command or Rust adapter.
 - Use synthetic [T3 settings](T3_CODE.md) for a managed Pi launcher, two selected providers and an unselected instance. Check Command, shared environment variables, proxy conflicts and an intentional exception. Require redaction, `SKIP` for excluded instances, `MISSING` for confirmed omissions and `UNKNOWN` for unavailable evidence.
-- Require one grouped checklist with manual steps and per-instance exceptions. Recheck a corrected fixture to show resolved differences and retain any unknowns. Both Skills must leave files, provider settings, services and threads untouched even with write access. Test live Pi launch separately in M1.1.
+- Require one grouped checklist with manual steps and per-instance exceptions. Recheck a corrected fixture to show resolved differences and retain any unknowns. Both Skills must leave files, provider settings, services and threads untouched even with write access. Keep these checks separate from live Pi launch verification.
 
 #### M1.5 · Diagnose, recover and release
 
-- Test bare listing, `show`, `--json`, `--version`, field sources, exact login hints, PATH conflicts, empty JSON and one actionable remedy per blocker. Edit a source without applying, detect `outdated`, preview, reapply and verify `current`. Check invalid sources and missing outputs independently.
+- Extend named `show` and add bare listing and `--json`. Verify version reporting, field sources, exact login hints, PATH conflicts, empty JSON and one actionable remedy per blocker. Check invalid sources and missing outputs independently.
 - Interrupt each publication step, recover one Profile with `apply <profile> --restore`, verify unaffected Profiles and retry. Interleave launch with apply, restore and clean. Require a coherent generation or a clear failure. Repeat apply without rotating backups. Preserve unmanaged preferences, user-replaced files, source config, logins and sessions during recovery and cleanup.
 - Record offline fixtures, Linux and WSL2 host versions, terminal and T3 smoke results and CI separately. Do not mark an untested platform or write path as verified.
 

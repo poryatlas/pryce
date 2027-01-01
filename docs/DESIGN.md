@@ -2,11 +2,11 @@
 
 [Getting started](../README.md) · [Configuration](CONFIG.md) · [T3 Code](T3_CODE.md) · [Roadmap](ROADMAP.md) · [Artwork](ART.md) · [Predecessor lessons](LESSONS_AND_HARVEST.md)
 
-The M1.1 development build covers the single native Pi workflow below. The read-only Markdown checks in section 8 are available independently. Sections 1–7 and 9–11 describe the full design, including later milestones. See the [roadmap](ROADMAP.md) for pending live acceptance.
+The M1.2 development build extends the M1.1 Pi launcher with [six-layer configuration](#5-six-layer-configuration), named accounts and [registered project model selections](#6-project-overlays-and-host-capabilities) on Linux and WSL2. Section 8's read-only Markdown checks are available independently. The full design includes later milestones. See the [roadmap](ROADMAP.md) for verification by milestone.
 
 ## M1.1 · One native Pi Profile
 
-The Linux/WSL2 slice exposes four commands for one explicitly named Profile per operation. A bare `pryce` displays help, and `--help` and `--version` remain available.
+M1.1 established four commands for one explicitly named Profile per operation on Linux/WSL2. A bare `pryce` displays help, and `--help` and `--version` remain available.
 
 ```text
 pryce init pi-work --host pi [--no-input]
@@ -21,7 +21,7 @@ pryce clean pi-work [--dry-run]
 - Locate the named symlink before resolving its target. For invocation by name, use `PATH` only to locate the launcher. Use its absolute path for T3 Code. The launcher uses the published paths without loading a shell startup file or relying on caller-supplied Pryce variables. Hand off to Pi with Unix `exec`, preserving the caller's arguments, working directory and streams. Set `PRYCE_PROFILE=pi-work` and `PI_CODING_AGENT_DIR=<data_dir>/roots/pi-work` for Pi.
 - Leave an identical publication untouched. For a changed publication or interruption, clean with the original config and paths before applying again. Clean before moving directories. `clean` removes only matching, registered artifacts and preserves the owner record, user replacements, roots (including login, history and preferences), tools and configuration.
 
-Project overlays, accounts, environment overrides, proxy selection, `--install`, `--starter`, `--json`, bare listing and snapshot restore belong to later milestones. The [walkthrough](CONFIG.md#start-with-one-native-profile) exercises the current interface.
+The [native walkthrough](CONFIG.md#start-with-one-native-profile) still uses this command surface. M1.2 adds `--project <path>` to `show`, `apply` and `clean`, as well as environment and account settings. The empty-plan v1 publication format remains compatible.
 
 ## 1. Scope and Acceptance Criteria
 
@@ -78,7 +78,7 @@ pi-work: configuration changed since last apply
   → pryce apply pi-work
 ```
 
-`CONFIG` reports source validity. `APPLIED` is `current`, `outdated`, `missing` or `unknown` when comparison is inconclusive. Invalid input never yields a new `current` assessment. A current plan can still have a missing credential or binary. `show --project .` includes the matched root, project ID, overlay status and field sources. Give one remedy per cause, including the correct config directory and project scope. Show login commands for the managed root, missing or shadowed bin entries, unsupported fields and external discovery. Keep human and `--json` output consistent and redacted.
+`CONFIG` reports source validity. `APPLIED` is `current`, `outdated`, `missing` or `unknown` when comparison is inconclusive. Invalid input never yields a new `current` assessment. A current plan can still have a missing credential or binary. The named M1.2 `show` reports effective model, account and environment sources where available. `show --project .` also includes the matched root, project ID and overlay status. Future diagnostics include login commands for the managed root, shadowed bin entries and consistent, redacted `--json` output.
 
 ## 3. Paths, ownership and recovery
 
@@ -121,13 +121,19 @@ Resolve relative `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` paths f
 
 `apply` writes a small, non-secret locator beside each generated launcher. It identifies the Profile, format version and absolute spec path. Resolve the invoked path before following the final symlink. For a bare launcher name, locate the invoked entry via the caller's `PATH`. This lookup never selects a host binary. T3 uses the absolute launcher path on its server.
 
-The spec holds resolved paths and takes precedence over management directory variables inherited at launch. The full design also stores the optional secret file **path**, binding names and the project index. Fail on a missing, mismatched or unreadable locator, incomplete publication or unsupported spec version. Never search other data roots for a same-named Profile. Clean before moving the launcher or tools, then apply from the new paths.
+The spec holds resolved paths and takes precedence over management directory variables inherited at launch. M1.2 also stores the non-secret base plan and the project index. The launcher locates a needed `secrets.toml` through the owning config directory. Fail on a missing, mismatched or unreadable locator, incomplete publication or unsupported spec version. Never search other data roots for a same-named Profile. Clean before moving the launcher or tools, then apply from the new paths.
 
 Check ownership separately for the launcher and the persistent identity. Reserve a Profile name in the data directory for its canonical config directory and host. Keep that small ownership record outside disposable outputs across clean. Refuse a different owner before touching outputs, backups or native state. A new bin directory resolves only a launcher collision. Use a distinct Profile name or independent data directory for conflicting identities. When the host owns its named profile path independently, require a distinct native name as well. Never silently adopt an existing login.
 
 ### Safe publication and recovery
 
-M1.1 uses [clean followed by apply](#m11--one-native-pi-profile). The full design adds coordinated snapshots and restore.
+M1.2 republishes effective plan changes at the same fixed paths and leaves an identical publication untouched. Apply and clean take the per-Profile write lock. Launch validates the locator, owner, spec and selected overlay under a shared lock through process handoff. An incomplete Profile publication blocks launch. Run `clean` with the original owning config and data paths before relocating a published Profile or recovering from an interruption, then reapply and register any projects again. Clean preserves native roots and persistent ownership and removes only matching owned outputs. [Recovery steps](CONFIG.md#recover-and-republish).
+
+After an interruption, apply reconciles the actual managed Pi rows against a complete known before or after state, including when the desired plan returns to native selection. It rejects mixed or ambiguous ownership. A failure before native delivery starts leaves an unpublished provider ID available. A delivered ID retains its binding even if publishing other outputs failed or its row was removed later.
+
+If Profile-wide clean encounters a conflicting or unverifiable overlay, it reports the absolute path and returns nonzero. It removes other matching outputs and retains the incomplete publication state and the current and prior project records needed to retry. Dry run reports the same issue without writes. Move the reported overlay aside and repeat the same named Profile clean to finish.
+
+M1.5 extends this with coordinated snapshots and restore. The full sequence is as follows.
 
 1. Resolve and validate a single Profile before writing. A dry run reports the proposed managed changes and missing prerequisites without downloading, installing or modifying files. A second identical apply leaves the previous backup and generation untouched.
 2. Serialize apply, restore and clean with the same per-Profile write lock. A launcher takes a shared lock after locating the Profile, rechecks the locator and reads one matching spec/index/overlay generation under that lock. Release it at process handoff, never for the lifetime of a session. This covers Pryce's handoff only. The host controls subsequent reads and reloads of its own files.
@@ -150,7 +156,7 @@ The planned `apply --install` option requests missing tools through the official
 
 ## 5. Six-layer configuration
 
-This section describes the full resolver. M1.1 accepts only the inputs in the [single Pi slice](#m11--one-native-pi-profile).
+M1.2 implements the following layer order for Pi model selection, local accounts and non-secret environment settings. Later milestones extend these selectors to other fields.
 
 A **Profile** is the only runnable identity. Resolution is layer-first. Within one layer, more specific selectors apply later. There is no inheritance DSL or implicit built-in global layer.
 
@@ -163,27 +169,28 @@ A **Profile** is the only runnable identity. Resolution is layer-first. Within o
 | L5 Project shared | `<project>/.pryce.toml` | `common` → `hosts.<host>` → `profiles.<name>` |
 | L6 Project local | `projects/<project-id>.toml` | `common` → `hosts.<host>` → `profiles.<name>` |
 
-Later scalars replace earlier ones. Tables merge by key except for atomic account and proxy definitions. Lists replace, including an empty list. A delta removes first, then appends unique IDs in order. Reject overlap between `remove` and `add`. Keep field provenance. Unknown keys, wrong types and unknown asset IDs fail validation. Empty or whitespace-only native JSON is safe to inspect. Report malformed nonempty files before attempting any write.
+Later selections replace earlier ones. Catalog and account maps merge by name, with complete replacement of each named model or account. A model list replaces its predecessor, including an empty list. A delta removes first, then appends unique IDs in order. If no list has appeared, the delta starts from the default selected so far, or an empty list. Reject overlap between `remove` and `add`. Report selection and binding sources without credential values. Reject unknown keys and wrong types. Treat whitespace-only native JSON as empty, and report malformed nonempty JSON when required for a managed operation.
 
 ### Models, accounts and roles
 
-See [the complete six-file example](CONFIG.md) for two providers, an optional route and per-host role assignments.
+See the [six-file example](CONFIG.md#configure-two-providers) for two providers, an optional route and a project model selection.
 
-- L1–L4 define `[models.<alias>]` with native `id` and `account`. L2/L4 bind `[accounts.<name>]` as one unit of provider, protocol, endpoint and authentication. Replacing a binding requires a complete definition. Two accounts for one provider require distinct native provider IDs where supported, otherwise use separate Profiles.
-- `models` selects enabled aliases. `model` selects the default. If the list is absent, include the selected default and assigned roles. An explicit list must contain them. With no model selection, leave native defaults and login to the host. `roles` maps supported role names to aliases only in matching `omp` or `dsh` selectors. Reject it in `common` and on Pi.
-- The default, assigned roles and enabled MCP services require their selected bindings. Missing credentials on unused catalog entries never block launch. Report unavailable optional routes and omit them from the usable set. Reapply to publish newly available routes. If an optional credential disappears after publication, suppress that route for the process. If the host cannot isolate it and could use a different account, stop that Profile and request reapply to remove the route.
-- Model compatibility tables under `native.pi`, `native.omp` or `native.dsh` can carry options such as `compat` and `thinkingLevelMap`. Reject managed identity, endpoint, credential or launch overrides inside them. Keep internal aliases separate from native names, which may include punctuation and spaces.
-- L5/L6 may choose only an enabled alias with the same account as the inherited default or role slot. Forbid new slots, catalog or enabled-set changes, credentials, executable paths, roots, raw network definitions, environment overrides and native passthrough there. L6 alone may select a previously defined proxy or `off`.
+- L1–L4 define `[models.<alias>]` with native `id` and `account`. L2/L4 bind `[accounts.<name>]` as one unit. Enabled accounts require distinct Pi provider IDs, compared without regard to case. Actual row delivery reserves an explicit provider ID for its original account name, provider, mode, protocol, endpoint and source reference across clean. Rotate credential values at the same source, or choose a new ID when changing a delivered binding.
+- `model` selects the default and `models` limits enabled aliases. If the list is absent, enable only the default. An explicit list must contain that default. With no default, let Pi choose the initial model and use native auth. Pi also handles subsequent model switches and session restores.
+- A default explicit binding needs a usable credential. At apply, omit an optional account without a key and its routes from the plan. That omission skips native auth conflict checks for the account and preserves only any prior ownership. If an already published route loses its key, stop launch for this Profile until the credential is restored or apply omits the route. Unused catalog entries do not need keys.
+- L5/L6 accept only `model`. Validate every applicable selector against the enabled aliases and the base default's account before taking the last selection. Include the layer and selector in an error. Proxy selection in L6 is planned in M1.3. Native compatibility fields such as Pi's `compat` and `thinkingLevelMap` belong to M1.4. OMP and DSH role assignments are planned in M2.
 
 ### Credentials and environment
 
-`native` leaves authentication to the host. `env` names a source variable. `secret` names an entry in a user-owned private `secrets.toml` (Unix `0600`, equivalent user-only ACL on Windows). Resolve references at launch, including MCP references. Never place credential values or authenticated URLs in arguments, compiled files, backups, diagnostics or T3 setting proposals.
+`native` uses the named Pi provider and its native login. Its account definition accepts only `provider` and `mode` in L2 and L4. Explicit `env` names a source variable, and `secret` names a top-level string in a regular, user-owned `0600` `secrets.toml`. Check file identity on open and reject symlinks and FIFOs. Both explicit modes require `openai-completions`, a custom provider ID outside Pi's built-in catalog, and a plain HTTP(S) endpoint without userinfo, query or fragment. Pryce checks explicit references during management and resolves them again at launch. Credential values stay out of arguments, compiled files, diagnostics and T3 setting proposals.
 
-Check conflicts at apply and again before handing off a selected explicit binding. [Pi's credential order](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md) gives saved credentials precedence over model-file and environment keys. Changing environment variables alone cannot guarantee the selected account. Inspect only the necessary binding metadata. If the host could prefer a conflicting credential, refuse that binding and explain how to use a separate Profile or resolve it through the host. Never delete or rewrite native auth. Reject conflicting caller overrides of managed identity where supported and disclose unsupported isolation cases.
+Check same-provider native auth conflicts for participating explicit accounts at apply and launch by inspecting relevant keys in `auth.json`. Saved Pi credentials take precedence over model-file keys, so Pryce refuses a conflicting binding and leaves auth intact. Only apply writes the complete managed provider row under `models.json` → `providers`. Preserve other rows and reject altered rows, existing unowned rows and provider IDs that conflict by case. Managed row diagnostics report the absolute path and provider ID. For a missing row, give named clean and apply steps with the owning config and data paths. For an edited row, advise backing it up and moving it aside first. For an unowned row, advise choosing an unused ID. Applying a return to native selection reconciles any previously managed rows. Pure native Profiles without managed history leave model and auth files unread. [Pi credential order](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md).
 
-L2 `[env]` and top-level `unset_env` set shared non-secret values and removals. L4 overrides by variable name. Reject a name set and removed in one layer. Protect credentials, endpoints, host identity, proxy controls, `PATH`, `PRYCE_*` and `T3_MCP_*`. Resolve named sources before clearing conflicting inherited host and credential variables. Preserve terminal settings, transport variables and unrelated parent environment. Inject only the selected bindings. The six layers affect launched processes. They never synchronize T3 provider settings.
+L2 `[env]` and top-level `unset_env` set shared non-secret values and removals. L4 overrides by variable name. Reject a name set and removed in one layer. Protect credentials, endpoints, host identity, proxy controls, `PATH`, `PRYCE_*` and `T3_*`. Resolve named sources before clearing inherited explicit key source variables and `PRYCE_PI_KEY_*` references. Clear the source variable of an optional account even when its routes were omitted. Inject a distinct stable internal variable for each available published binding. The managed row uses Pi's `$NAME` reference syntax. Preserve terminal settings, proxy variables, transport variables and unrelated parent environment. These settings affect launched processes, with T3 provider settings managed separately.
 
 ### Proxy resolution and performance
+
+Planned for M1.3.
 
 - Define named proxies only in L2/L4. Select through L1–L4, permitted L6 selection, then a one-shot `PRYCE_PROXY=<name|off|inherit>`. `inherit` keeps inherited proxy variables. `off` clears them. A named proxy replaces conflicting values.
 - Try ordered HTTP or SOCKS5 candidates by TCP reachability. A local `resolve_cmd` is an executable path or argv array, with no shell interpolation. Capture its output privately, validate one endpoint and probe it. Never forward helper output to a protocol stream. TCP reachability says nothing about gateway authentication.
@@ -193,26 +200,26 @@ L2 `[env]` and top-level `unset_env` set shared non-secret values and removals. 
 
 ### Asset selection
 
-Shared asset lists include skills, rules, prompts and MCP references. Assets may restrict compatible hosts. Report automatic filtering of incompatible `common` selections and reject incompatible explicit host/Profile selections. Playbook selection belongs to L1/L2 only. Its content follows the two Markdown layers in section 8.
+Planned for M1.4. Shared asset lists include skills, rules, prompts and MCP references. Assets may restrict compatible hosts. Report automatic filtering of incompatible `common` selections and reject incompatible explicit host/Profile selections. Playbook selection belongs to L1/L2 only. Its content follows the two Markdown layers in section 8.
 
 ## 6. Project overlays and host capabilities
 
 ### Registration and invalidation
 
-1. `apply <profile> --project .` registers the canonical project root for that Profile. Store the canonical path and stable local ID in the compiled index and write `compiled/projects/<id>/<profile>/overlay.json`. `show --project .` can preview the ID before registration. Never modify the repository or its Git metadata.
+1. `apply <profile> --project .` registers the exact canonical project root for that Profile. The compiled launch spec indexes its full path and stable ID, computed as FNV-1a 64 over the canonical path bytes and rendered as 16 lowercase hexadecimal digits. Check for a different path using the same ID. Store the per-project overlay at `compiled/projects/<id>/<profile>/overlay.json` under the data directory. `show --project .` can preview the ID and nearest match before registration. The project repository is untouched.
 2. Match the canonical working directory or its nearest registered ancestor by complete path components. A nested registration wins. With no match, use the base Profile. Never discover a new project from an unregistered file at launch. No Git call or asset scan is needed.
-3. Tag overlays with the published base generation. A changed base invalidates dependent overlays. A project apply compiles against the current base, publishing changed base inputs first within the same Profile operation. A registered but missing or stale overlay blocks that launch with the exact reapply command. Never fall through to a parent registration.
-4. Source edits take effect only after apply. `show` and dry run detect pending L1–L6 or asset changes. The launcher reads the last published generation without rescanning sources. Reapply at the project root after edits. `clean <profile> --project .` removes only that exact registration and owned overlay, revealing any parent on the next launch. After a move, unregister the old path by its recorded absolute path even if it no longer exists, then register the new one.
-5. Deliver overlays with per-process flags, environment or independent patch files. Never switch a shared Profile file at launch. Concurrent projects share its native login. Use separate Profiles for independent identities.
+3. Tag overlays with the published base generation. Only a changed effective base plan invalidates dependent overlays. A project apply compiles against the freshly resolved base and can republish that base in the same operation. Reapplying just one project refreshes only its overlay. A stale or missing closest overlay blocks launch even when a registered parent has a current overlay. The recovery command safely quotes the published binary, data and config directories, Profile and exact project root. A conflicting overlay instead calls for moving the reported absolute file path aside before retrying.
+4. Source edits take effect only after apply. `show` and apply dry run inspect pending L1–L6 changes. The launcher reads the last published plan without rescanning source files. Reapply at the project root after edits. `clean <profile> --project .` unregisters that exact root and removes its matching owned overlay, revealing any parent on the next launch. On conflict, clean and its preview report the absolute file path and preserve the overlay and registration. After a move, unregister the old path by its recorded absolute path even if it no longer exists, then register the new one.
+5. In M1.2 the overlay changes only Pi's initial `--provider` and `--model` choice within the same account. Launch leaves shared files untouched. Concurrent projects share the native root and login of their Profile. Use separate Profiles for independent native identities.
 
 ### Host capability matrix
 
-These are public interface targets. For each field and host, test selection, addition, replacement, removal and empty-list reset separately. Reject unverified or unsupported project operations at apply time. A Profile projection does not imply that the same field is overridable per project.
+The matrix includes planned features. Pi model selection through `models.json` and initial CLI flags is the M1.2 slice. For each later field and host, test selection, addition, replacement, removal and empty-list reset separately. Reject unsupported project operations at apply time. A Profile may support fields unavailable to projects.
 
 | Capability | Pi (M1) | OMP (M2) | DSH (M2) |
 | --- | --- | --- | --- |
 | Native isolation | `PI_CODING_AGENT_DIR` | `OMP_PROFILE`, native named directory | `DSH_HOME` |
-| Models | `settings.json` defaults and `models.json` | `config.yml` model roles and `models.yml` | Provider rows in one supported `cordis.patch.yml` template |
+| Models | Native defaults or initial CLI selection, managed explicit rows in `models.json` | `config.yml` model roles and `models.yml` | Provider rows in one supported `cordis.patch.yml` template |
 | Roles | Reject | `modelRoles` including plan and task | Only roles verified in the template |
 | Resources | `skills/`, `prompts/`, `AGENTS.md`, `mcp.json` | Skills and native MCP, verify `RULES.md` for task agents | Skills, instructions and MCP entries verified for the selected template |
 | Project delivery | Explicit model and resource arguments | Process-only `--config` | Independent `--patch` with complete affected rows |
@@ -224,7 +231,7 @@ These are public interface targets. For each field and host, test selection, add
 
 ## 7. Rust CLI and launcher
 
-The full CLI design below extends the [M1.1 command surface](#m11--one-native-pi-profile).
+The full CLI design below extends the [M1.1 command surface](#m11--one-native-pi-profile). M1.2 requires a Profile name and supports `--project <path>` for `show`, `apply` and `clean`.
 
 ```text
 pryce
@@ -240,7 +247,7 @@ Provide `--version`, machine-readable `--json` management output and `--config-d
 
 On Unix, the named symlink dispatches by `argv[0]` and hands off with `exec`. On Windows use a hardlink or a managed copy refreshed by apply, preserve `OsString` arguments and inherit the console while waiting for exit. Resolve supported npm shims to the runtime and script at apply time. Do not invoke `cmd.exe` to interpret a shim.
 
-Read the locator, spec and selected overlay. Only the referenced secret store and required native credential metadata may be inspected for binding checks. No source TOML resolution, Git, asset scan, installation or external connectivity check. Only configured proxy probes may use the network. Set `PRYCE_PROFILE`, preserve host arguments and standard streams, and send pre-handoff errors to stderr only.
+Read the locator, spec and selected overlay. For published Pi bindings, launch checks relevant native auth metadata, the expected managed model rows and the required credential references. Launch needs no source TOML resolution, Git, asset scan, installation or external connectivity check. Proxy probes are planned for M1.3. Set `PRYCE_PROFILE` and `PI_CODING_AGENT_DIR`, preserve working directory, standard streams and exit status, and send pre-handoff errors to stderr only. Before `--`, reject `--agent-dir` for every launcher and `--provider`, `--model`, `--models` and `--api-key` for published model selection. Forward the remaining caller arguments as given, including T3 transport and session arguments.
 
 ### Production budget
 
@@ -263,7 +270,7 @@ Each Playbook has a base `*.md` and optional sibling `*.local.md`. Match section
 
 - [`env-audit`](../library/skills/env-audit/SKILL.md) reads selected settings without sourcing scripts, executing plugins or writing files. Return a redacted report with `PASS`, `DIFF`, `MISSING`, `UNKNOWN` or `SKIP` per check.
 - [`configure-env`](../library/skills/configure-env/SKILL.md) turns findings into concrete setup instructions. Explain common steps once and list each target's exceptions and verification steps.
-- The [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) is guidance-only even when a client can write settings. Compare launcher paths, named non-secret variables and proxy settings against shared expectations and per-instance exceptions. Users make changes in T3 Code. Neither Skill writes T3 settings, restarts services or modifies threads. The [T3 guide](T3_CODE.md) covers both the read-only checks and the separate M1.1 Rust launcher.
+- The [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) is guidance-only even when a client can write settings. Compare launcher paths, named non-secret variables and proxy settings against shared expectations and per-instance exceptions. Users make changes in T3 Code. Neither Skill writes T3 settings, restarts services or modifies threads. The [T3 guide](T3_CODE.md) covers the launcher and independent read-only checks.
 - In M2, Codex CLI, Claude Code, AGY, shells, terminal tools, editors and generic proxy checks reuse these Skills. These Playbooks only advise. Preserve logins, history and active sessions. Never manage proxy processes.
 
 Any separately proposed write-capable workflow falls outside this standard. It requires prior user approval of the exact diff, a fresh input check, backup and verification. Stop on drift and recover only the approved changes.

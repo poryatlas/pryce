@@ -2,6 +2,9 @@ use crate::{
     Result,
     config::{self, Action, Command},
     fs::{self, Contents, Dir, Identity},
+    pi,
+    project::{self, Overlay, Registration},
+    resolve::{self, Plan},
     valid_name,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -19,6 +22,10 @@ const OWNER: &str = "owner.json";
 const RECOVER: &str = "Run 'pryce clean <profile>' and then 'pryce apply <profile>' with the owning config directory.";
 const RECOVER_OWNER: &str = "Restore the matching ownership record or apply with a different Profile name or data directory.";
 
+fn empty_plan(plan: &Plan) -> bool {
+    *plan == Plan::default()
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Spec {
@@ -33,6 +40,12 @@ struct Spec {
     root: PathBuf,
     launcher: PathBuf,
     pryce: PathBuf,
+    #[serde(default, skip_serializing_if = "empty_plan")]
+    plan: Plan,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
+    #[serde(default, skip_serializing_if = "project::Index::is_empty")]
+    projects: project::Index,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -71,6 +84,13 @@ struct Owner {
     root_id: Option<Identity>,
     outputs: OutputIds,
     publication: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prior_spec: Option<(Spec, Option<Identity>)>,
+    // The old plan remains authoritative until the native replacement has a receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_before: Option<Plan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native_stage: Option<Identity>,
 }
 
 fn owner_dir(data: &Path, name: &str) -> PathBuf {
@@ -114,6 +134,10 @@ fn json(value: &impl Serialize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
+}
+
 impl Spec {
     fn new(config_dir: PathBuf, profile: String, paths: config::Paths, pryce: PathBuf) -> Self {
         Self {
@@ -128,11 +152,27 @@ impl Spec {
             bin_dir: paths.bin,
             executable: paths.pi,
             pryce,
+            plan: Plan::default(),
+            generation: None,
+            projects: project::Index::new(),
         }
     }
 
     fn spec_path(&self) -> PathBuf {
         spec_path(&self.data_dir, &self.profile)
+    }
+
+    fn command_prefix(&self) -> String {
+        format!(
+            "PRYCE_DATA_DIR={} {} --config-dir {}",
+            shell_quote(&self.data_dir),
+            shell_quote(&self.pryce),
+            shell_quote(&self.config_dir),
+        )
+    }
+
+    fn native_error(&self, error: String) -> String {
+        format!("{error}\nProfile command prefix: {}", self.command_prefix())
     }
 
     fn locator(&self) -> Locator {
@@ -183,17 +223,54 @@ impl Spec {
                     .into(),
             );
         }
+        if self
+            .generation
+            .as_deref()
+            .is_some_and(|value| !fs::valid_token(value))
+            || self.projects.iter().any(|(id, project)| {
+                !fs::absolute(&project.root) || *id != project::id(&project.root)
+            })
+        {
+            return Err(format!(
+                "invalid compiled project index or base generation. {RECOVER}"
+            ));
+        }
         Ok(())
+    }
+
+    fn same_paths(&self, other: &Self) -> bool {
+        self.bin_dir == other.bin_dir
+            && self.tools_dir == other.tools_dir
+            && self.executable == other.executable
+            && self.pryce == other.pryce
+    }
+
+    fn launch_output(&self, id: Option<Identity>) -> Result<Output> {
+        Ok(Output {
+            label: "launch spec",
+            path: self.spec_path(),
+            expected: Expected::File(json(self)?),
+            id,
+        })
+    }
+
+    fn overlay_output(&self, id: &str) -> Result<Option<Output>> {
+        self.projects
+            .get(id)
+            .map(|project| {
+                Ok(Output {
+                    label: "project overlay",
+                    path: project::path(&self.data_dir, id, &self.profile),
+                    expected: Expected::File(json(&project.overlay)?),
+                    id: project.receipt,
+                })
+            })
+            .transpose()
     }
 
     fn outputs(&self, ids: OutputIds) -> Result<[Output; 3]> {
         Ok([
-            Output {
-                label: "launch spec",
-                path: self.spec_path(),
-                expected: Expected::File(json(self)?),
-                id: ids.spec,
-            },
+            self.launch_output(ids.spec)?,
             Output {
                 label: "launcher",
                 path: self.launcher.clone(),
@@ -230,10 +307,54 @@ impl Owner {
             return Err("Profile is owned by another config directory. Choose a different Profile name or data directory.".into());
         }
         owner.expected.validate(data, name)?;
+        if let Some((prior, _)) = &owner.prior_spec {
+            prior.validate(data, name)?;
+            if owner.state != State::Publishing
+                || prior.config_dir != owner.config_dir
+                || !prior.same_paths(&owner.expected)
+            {
+                return Err(format!(
+                    "invalid previous launch spec in ownership record. {RECOVER_OWNER}"
+                ));
+            }
+        }
         if !fs::valid_token(&owner.publication) {
             return Err("invalid publication identifier in ownership record".into());
         }
+        if (owner.native_stage.is_some() && owner.native_before.is_none())
+            || (owner.state == State::Published && owner.native_before.is_some())
+        {
+            return Err(format!(
+                "invalid pending Pi publication in ownership record. {RECOVER_OWNER}"
+            ));
+        }
         Ok(Some(owner))
+    }
+
+    fn native_plan(&self) -> Result<&Plan> {
+        match (&self.native_before, self.native_stage) {
+            (Some(before), Some(id)) => pi::pending_plan(
+                &self.expected.root,
+                &self.publication,
+                id,
+                before,
+                &self.expected.plan,
+            )
+            .map_err(|error| self.expected.native_error(error)),
+            (Some(before), None) => Ok(before),
+            _ => Ok(&self.expected.plan),
+        }
+    }
+
+    fn finish_clean(&mut self) {
+        self.state = State::Idle;
+        self.prior_spec = None;
+        self.expected.projects.clear();
+        if self.native_stage.is_none()
+            && let Some(before) = self.native_before.take()
+        {
+            self.expected.plan = before;
+        }
     }
 
     fn write(&self, dir: &Dir, new: bool) -> Result<()> {
@@ -282,6 +403,17 @@ enum Found {
 }
 
 impl Output {
+    fn overlay_conflict(&self) -> String {
+        format!(
+            "project overlay at {:?} conflicts with its ownership record. Move the conflicting entry aside to preserve it, then retry.",
+            self.path
+        )
+    }
+
+    fn overlay_error(&self, error: String) -> String {
+        format!("{error}. {}", self.overlay_conflict())
+    }
+
     fn contents(&self) -> Contents<'_> {
         match &self.expected {
             Expected::File(bytes) => Contents::File(bytes),
@@ -314,7 +446,7 @@ impl Output {
         format!(".pryce-{token}-{}", self.label.replace(' ', "-"))
     }
 
-    fn remove(&self, token: &str, dry_run: bool) -> Result<bool> {
+    fn remove(&self, prior: Option<&Self>, token: &str, dry_run: bool) -> Result<bool> {
         let Some(dir) = open_dir(parent(&self.path), false, self.label)? else {
             return Ok(true);
         };
@@ -324,7 +456,14 @@ impl Output {
                 (entry(&dir, &self.path), false),
                 (dir.entry(self.stage_name(token)), true),
             ] {
-                match self.check_at(&path, staged)? {
+                let mut found = self.check_at(&path, staged)?;
+                if found == Found::Replaced
+                    && !staged
+                    && let Some(prior) = prior
+                {
+                    found = prior.check_at(&path, false)?;
+                }
+                match found {
                     Found::Matching if !dry_run => {
                         std::fs::remove_file(path)?;
                         dir.sync()?;
@@ -368,6 +507,24 @@ impl Staged {
     fn publish(&self, path: &Path) -> io::Result<()> {
         self.rename(path)?;
         self.dir.sync()
+    }
+
+    fn replace(&self, output: &Output, require_existing: bool) -> Result<()> {
+        let target = entry(&self.dir, &output.path);
+        let result = match output.check_at(&target, false) {
+            Ok(Found::Matching) => {
+                std::fs::rename(self.dir.entry(&self.name), target).and_then(|()| self.dir.sync())
+            }
+            Ok(Found::Absent) if !require_existing => self.publish(&output.path),
+            Ok(_) => {
+                return Err(format!(
+                    "{} changed during publication. {RECOVER}",
+                    output.label
+                ));
+            }
+            Err(e) => Err(e),
+        };
+        result.map_err(|e| fs::error(output.label, e))
     }
 }
 
@@ -424,12 +581,16 @@ fn check_pi(spec: &Spec, explicit: bool) -> Result<()> {
 }
 
 fn inspect(spec: &Spec, owner: Option<&Owner>) -> Result<bool> {
+    let root = root_identity(&spec.root)?;
+    if root.is_some() && root != owner.and_then(|owner| owner.root_id) {
+        return Err("native root already exists outside this ownership record. Choose a separate Profile name or data directory.".into());
+    }
     if let Some(owner) = owner {
         match owner.state {
             State::Publishing => {
                 return Err(format!("Profile publication is incomplete. {RECOVER}"));
             }
-            State::Published if owner.expected != *spec => {
+            State::Published if !owner.expected.same_paths(spec) => {
                 return Err(format!(
                     "published Profile configuration changed. {RECOVER}"
                 ));
@@ -437,19 +598,16 @@ fn inspect(spec: &Spec, owner: Option<&Owner>) -> Result<bool> {
             _ => {}
         }
     }
-    let root = root_identity(&spec.root)?;
-    if root.is_some() && root != owner.and_then(|owner| owner.root_id) {
-        return Err("native root already exists outside this ownership record. Choose a separate Profile name or data directory.".into());
-    }
     let published = owner.is_some_and(|owner| owner.state == State::Published);
     if published && root.is_none() {
         return Err(format!("published native root is missing. {RECOVER}"));
     }
-    let ids = owner
+    let (expected, ids) = owner
         .filter(|_| published)
-        .map(|owner| owner.outputs)
-        .unwrap_or_default();
-    for output in spec.outputs(ids)? {
+        .map_or((spec, OutputIds::default()), |owner| {
+            (&owner.expected, owner.outputs)
+        });
+    for output in expected.outputs(ids)? {
         match output.check()? {
             Found::Matching if published => {}
             Found::Absent if !published => {}
@@ -473,8 +631,56 @@ fn inspect(spec: &Spec, owner: Option<&Owner>) -> Result<bool> {
     Ok(published)
 }
 
-fn publish(dir: &Dir, spec: Spec, previous: Option<Owner>) -> Result<()> {
-    let outputs = spec.outputs(OutputIds::default())?;
+fn stage(output: &Output, token: &str) -> Result<Staged> {
+    let dir =
+        open_dir(parent(&output.path), true, output.label)?.expect("created output directory");
+    Staged::new(dir, output.stage_name(token), output.contents(), false)
+        .map_err(|e| fs::error(output.label, e))
+}
+
+fn stage_overlay(dir: &Dir, owner: &mut Owner, id: Option<&str>) -> Result<Option<Staged>> {
+    let Some(id) = id else { return Ok(None) };
+    let Some(output) = owner.expected.overlay_output(id)? else {
+        return Ok(None);
+    };
+    let staged = stage(&output, &owner.publication)?;
+    owner
+        .expected
+        .projects
+        .get_mut(id)
+        .expect("registered project")
+        .receipt = Some(staged.id);
+    // The launch spec bytes include this receipt, so record it before staging that file.
+    owner.write(dir, false)?;
+    Ok(Some(staged))
+}
+
+fn apply_native(dir: &Dir, owner: &mut Owner, before: &Plan, repair: bool) -> Result<()> {
+    let change = pi::model_change(&owner.expected.root, before, &owner.expected.plan, repair)
+        .map_err(|error| owner.expected.native_error(error))?;
+    if let Some(change) = change {
+        let token = owner.publication.clone();
+        change.publish(&token, |id| {
+            owner.native_before.get_or_insert_with(|| before.clone());
+            owner.native_stage = Some(id);
+            owner.write(dir, false)
+        })?;
+    }
+    if owner.native_before.is_some() {
+        owner.native_before = None;
+        owner.native_stage = None;
+        owner.write(dir, false)?;
+    }
+    Ok(())
+}
+
+fn publish(
+    dir: &Dir,
+    spec: Spec,
+    previous: Option<Owner>,
+    before: &Plan,
+    project: Option<&str>,
+) -> Result<()> {
     let mut owned_root = root_identity(&spec.root)?;
     if owned_root.is_some() && owned_root != previous.as_ref().and_then(|owner| owner.root_id) {
         return Err(
@@ -488,16 +694,30 @@ fn publish(dir: &Dir, spec: Spec, previous: Option<Owner>) -> Result<()> {
         profile: spec.profile.clone(),
         host: spec.host.clone(),
         state: State::Publishing,
+        native_before: (spec.plan != *before).then(|| before.clone()),
+        native_stage: None,
         expected: spec,
         root_id: owned_root,
         outputs: OutputIds::default(),
         publication: fs::token(),
+        prior_spec: None,
     };
     owner.write(dir, previous.is_none())?;
 
     // Keep the staged inode allocated until its pending identity is cleared on disk.
     let mut pending_root = None;
     let result = (|| {
+        if let Some(previous) = &previous
+            && let Some(id) = previous.native_stage
+        {
+            pi::discard_stage(
+                &previous.expected.root,
+                &previous.publication,
+                id,
+                before,
+                &previous.expected.plan,
+            )?;
+        }
         if owned_root.is_none() {
             let parent = open_dir(
                 parent(&owner.expected.root),
@@ -515,21 +735,12 @@ fn publish(dir: &Dir, spec: Spec, previous: Option<Owner>) -> Result<()> {
             owner.root_id = Some(pending.id);
             pending_root = Some(pending);
         }
-        let stage = |output: &Output| {
-            let dir = open_dir(parent(&output.path), true, output.label)?
-                .expect("created output directory");
-            Staged::new(
-                dir,
-                output.stage_name(&owner.publication),
-                output.contents(),
-                false,
-            )
-            .map_err(|e| fs::error(output.label, e))
-        };
+        let overlay = stage_overlay(dir, &mut owner, project)?;
+        let outputs = owner.expected.outputs(OutputIds::default())?;
         let staged = [
-            stage(&outputs[0])?,
-            stage(&outputs[1])?,
-            stage(&outputs[2])?,
+            stage(&outputs[0], &owner.publication)?,
+            stage(&outputs[1], &owner.publication)?,
+            stage(&outputs[2], &owner.publication)?,
         ];
         owner.outputs = OutputIds {
             spec: Some(staged[0].id),
@@ -546,6 +757,13 @@ fn publish(dir: &Dir, spec: Spec, previous: Option<Owner>) -> Result<()> {
                 .sync()
                 .map_err(|e| fs::error("cannot sync native roots directory", e))?;
         }
+        apply_native(dir, &mut owner, before, true)?;
+        if let (Some(staged), Some(id)) = (overlay, project) {
+            let path = project::path(&owner.expected.data_dir, id, &owner.profile);
+            staged
+                .publish(&path)
+                .map_err(|e| fs::error("project overlay", e))?;
+        }
         for (staged, output) in staged.iter().zip(&outputs) {
             staged
                 .publish(&output.path)
@@ -561,21 +779,172 @@ fn publish(dir: &Dir, spec: Spec, previous: Option<Owner>) -> Result<()> {
         if !recovered && let Some(root) = &mut pending_root {
             root.remove_on_drop = false;
         }
-        for output in owner.expected.outputs(owner.outputs)? {
-            match output.remove(&owner.publication, false) {
-                Ok(_) => {}
-                Err(_) => recovered = false,
-            }
-        }
-        if recovered {
-            owner.state = State::Idle;
+        // No output can reach its live path before all staging receipts are assigned.
+        if recovered
+            && (owner.outputs.spec.is_none()
+                || clean_outputs(&owner, false).is_ok_and(|(_, incomplete)| !incomplete))
+        {
+            owner.finish_clean();
             recovered = owner.write(dir, false).is_ok();
+        } else {
+            recovered = false;
         }
         return if recovered {
             Err(error)
         } else {
             Err(format!("{error}. {RECOVER}"))
         };
+    }
+    Ok(())
+}
+
+fn update(
+    dir: &Dir,
+    spec: Spec,
+    mut owner: Owner,
+    before: &Plan,
+    project: Option<&str>,
+) -> Result<()> {
+    owner.state = State::Publishing;
+    let prior = std::mem::replace(&mut owner.expected, spec);
+    owner.prior_spec = Some((prior, owner.outputs.spec.take()));
+    owner.native_before = (owner.expected.plan != *before).then(|| before.clone());
+    owner.publication = fs::token();
+    owner.write(dir, false)?;
+
+    let result = (|| {
+        let overlay = stage_overlay(dir, &mut owner, project)?;
+        let staged = stage(&owner.expected.launch_output(None)?, &owner.publication)?;
+        owner.outputs.spec = Some(staged.id);
+        owner.write(dir, false)?;
+        if owner.native_before.is_some() {
+            apply_native(dir, &mut owner, before, false)?;
+        }
+        let (prior, prior_id) = owner.prior_spec.as_ref().expect("recorded previous spec");
+        let old_spec = prior.launch_output(*prior_id)?;
+        if let Some(id) = project {
+            let old = prior.overlay_output(id)?;
+            if let Some(overlay) = overlay {
+                let target = old
+                    .or(owner.expected.overlay_output(id)?)
+                    .expect("registered project overlay");
+                overlay
+                    .replace(&target, false)
+                    .map_err(|error| target.overlay_error(error))?;
+            } else if let Some(old) = old {
+                let removed = old
+                    .remove(None, &owner.publication, false)
+                    .map_err(|error| old.overlay_error(error))?;
+                if !removed {
+                    return Err(old.overlay_conflict());
+                }
+            }
+        }
+        staged.replace(&old_spec, true)?;
+        owner.state = State::Published;
+        owner.prior_spec = None;
+        owner.write(dir, false)
+    })();
+    result.map_err(|error| format!("{error}. {RECOVER}"))
+}
+
+fn clean_outputs(owner: &Owner, dry_run: bool) -> Result<(Vec<String>, bool)> {
+    let mut issues = Vec::new();
+    let mut incomplete = false;
+    let mut remove = |output: Output, prior: Option<Output>| {
+        let result = output.remove(prior.as_ref(), &owner.publication, dry_run);
+        if output.label == "project overlay" && !matches!(result, Ok(true)) {
+            incomplete = true;
+            let error = match result {
+                Err(error) => output.overlay_error(error),
+                _ => output.overlay_conflict(),
+            };
+            issues.push(format!(
+                "{error} Run: {} clean {}",
+                owner.expected.command_prefix(),
+                owner.profile
+            ));
+            return;
+        }
+        match result {
+            Ok(true) => {}
+            Ok(false) => issues.push(format!(
+                "skipped replaced {}. Move the conflicting entry before applying.",
+                output.label
+            )),
+            Err(error) => {
+                incomplete = true;
+                issues.push(format!("skipped {}: {error}", output.label));
+            }
+        }
+    };
+    let [spec, launcher, locator] = owner.expected.outputs(owner.outputs)?;
+    let prior = owner.prior_spec.as_ref();
+    remove(
+        spec,
+        prior
+            .map(|(spec, id)| spec.launch_output(*id))
+            .transpose()?,
+    );
+    remove(launcher, None);
+    remove(locator, None);
+    for id in owner.expected.projects.keys() {
+        let output = owner.expected.overlay_output(id)?.expect("indexed overlay");
+        let old = prior
+            .map(|(spec, _)| spec.overlay_output(id))
+            .transpose()?
+            .flatten();
+        remove(output, old);
+    }
+    if let Some((spec, _)) = prior {
+        for id in spec
+            .projects
+            .keys()
+            .filter(|id| !owner.expected.projects.contains_key(*id))
+        {
+            remove(spec.overlay_output(id)?.expect("previous overlay"), None);
+        }
+    }
+    Ok((issues, incomplete))
+}
+
+fn clean_project(dir: &Dir, owner: Owner, path: &Path, dry_run: bool) -> Result<()> {
+    let mut spec = owner.expected.clone();
+    if owner.state == State::Publishing {
+        return Err(format!(
+            "Profile publication is incomplete. Run: {} clean {}",
+            spec.command_prefix(),
+            spec.profile
+        ));
+    }
+    let root = if let Some(project) = spec.projects.values().find(|project| project.root == path) {
+        project.root.clone()
+    } else {
+        project::canonical(path, true)?
+    };
+    let id = project::id(&root);
+    let Some(project) = spec.projects.get(&id) else {
+        println!("No registration at project root {root:?}.");
+        return Ok(());
+    };
+    if project.root != root {
+        return Err("project ID collides with a different registered root".into());
+    }
+    inspect(&spec, Some(&owner))?;
+    let output = spec.overlay_output(&id)?.expect("indexed overlay");
+    if !output
+        .remove(None, &owner.publication, true)
+        .map_err(|error| output.overlay_error(error))?
+    {
+        return Err(output.overlay_conflict());
+    }
+    if dry_run {
+        println!("Would unregister project {root:?}.");
+    } else {
+        spec.projects.remove(&id);
+        let before = spec.plan.clone();
+        update(dir, spec, owner, &before, Some(&id))?;
+        println!("Unregistered project {root:?}.");
     }
     Ok(())
 }
@@ -594,7 +963,9 @@ fn clean(config: &Path, command: &Command) -> Result<()> {
         println!("No registered Profile outputs to clean.");
         return Ok(());
     }
-    let outputs = owner.expected.outputs(owner.outputs)?;
+    if let Some(path) = &command.project {
+        return clean_project(&dir, owner, path, command.dry_run);
+    }
     if !command.dry_run {
         let root_unmatched = owner.root_id.is_some()
             && root_identity(&owner.expected.root).is_ok_and(|root| root != owner.root_id);
@@ -606,23 +977,9 @@ fn clean(config: &Path, command: &Command) -> Result<()> {
             owner.write(&dir, false)?;
         }
     }
-    let mut issues = Vec::new();
-    let mut incomplete = false;
-    for output in outputs {
-        match output.remove(&owner.publication, command.dry_run) {
-            Ok(true) => {}
-            Ok(false) => issues.push(format!(
-                "skipped replaced {}. Move the conflicting entry before applying.",
-                output.label
-            )),
-            Err(error) => {
-                incomplete = true;
-                issues.push(format!("skipped {}: {error}", output.label));
-            }
-        }
-    }
+    let (issues, incomplete) = clean_outputs(&owner, command.dry_run)?;
     if !command.dry_run && !incomplete {
-        owner.state = State::Idle;
+        owner.finish_clean();
         owner.write(&dir, false)?;
     }
     if !issues.is_empty() {
@@ -635,6 +992,17 @@ fn clean(config: &Path, command: &Command) -> Result<()> {
             owner.expected.bin_dir.join(locator_name(&owner.profile)),
             owner.expected.spec_path()
         );
+        let spec = &owner.expected;
+        let prior_only = owner
+            .prior_spec
+            .iter()
+            .flat_map(|(prior, _)| &prior.projects)
+            .filter(|(id, _)| !spec.projects.contains_key(*id));
+        for (id, project) in spec.projects.iter().chain(prior_only) {
+            let root = &project.root;
+            let path = project::path(&spec.data_dir, id, &spec.profile);
+            println!("Project root: {root:?}\nManaged overlay path: {path:?}");
+        }
     } else {
         println!("Cleaned registered Profile outputs.");
     }
@@ -643,6 +1011,106 @@ fn clean(config: &Path, command: &Command) -> Result<()> {
 
 fn current_exe() -> Result<PathBuf> {
     env::current_exe().map_err(|e| fs::error("cannot resolve the current Pryce executable", e))
+}
+
+struct Desired {
+    spec: Spec,
+    before: Plan,
+    repair: bool,
+    project: Option<String>,
+    project_issue: Option<String>,
+    report: String,
+}
+
+impl Desired {
+    fn resolve(mut spec: Spec, owner: Option<&Owner>, path: Option<&Path>) -> Result<Self> {
+        let empty = Plan::default();
+        let last = owner.map(Owner::native_plan).transpose()?.unwrap_or(&empty);
+        let (plan, report) = resolve::base(&spec.config_dir, &spec.profile, &spec.root, last)?;
+        if let Some(owner) = owner {
+            spec.generation.clone_from(&owner.expected.generation);
+            spec.projects.clone_from(&owner.expected.projects);
+        }
+        if plan != *last {
+            spec.generation = Some(fs::token());
+        }
+        spec.plan = plan;
+        let mut desired = Self {
+            spec,
+            before: last.clone(),
+            repair: owner.is_none_or(|owner| owner.state == State::Idle),
+            report,
+            project: None,
+            project_issue: None,
+        };
+        if let Some(path) = path {
+            desired.resolve_project(path)?;
+        }
+        Ok(desired)
+    }
+
+    fn resolve_project(&mut self, path: &Path) -> Result<()> {
+        let spec = &mut self.spec;
+        let root = project::canonical(path, false)?;
+        let id = project::id(&root);
+        let previous = spec.projects.get(&id);
+        if previous.is_some_and(|project| project.root != root) {
+            return Err("project ID collides with a different registered root".into());
+        }
+        let (selection, sources) =
+            resolve::overlay(&spec.config_dir, &spec.profile, &root, &id, &spec.plan)?;
+        let overlay = Overlay {
+            generation: spec.generation.clone(),
+            selection,
+        };
+        let output = spec.overlay_output(&id)?.unwrap_or_else(|| Output {
+            label: "project overlay",
+            path: project::path(&spec.data_dir, &id, &spec.profile),
+            expected: Expected::File(Vec::new()),
+            id: None,
+        });
+        let found = output.check();
+        let status = match found {
+            Ok(Found::Absent) => "missing",
+            Ok(Found::Matching) if previous.is_some_and(|project| project.overlay == overlay) => {
+                "current"
+            }
+            Ok(Found::Matching) => "outdated",
+            Ok(Found::Replaced) => {
+                self.project_issue = Some(output.overlay_conflict());
+                "unknown"
+            }
+            Err(error) => {
+                self.project_issue = Some(output.overlay_error(error));
+                "unknown"
+            }
+        };
+        let matched = project::nearest(&spec.projects, &root).map_or_else(
+            || "none".into(),
+            |(_, project)| format!("{:?}", project.root),
+        );
+        self.report.push_str(&format!(
+            "\nProject ID: {id}\nProject root: {root:?}\nMatched project root: {matched}\nProject overlay: {status}\n{sources}"
+        ));
+        if matches!(status, "missing" | "outdated") {
+            spec.projects.insert(
+                id.clone(),
+                Registration {
+                    root,
+                    overlay,
+                    receipt: None,
+                },
+            );
+            self.project = Some(id);
+        }
+        Ok(())
+    }
+
+    fn check_native(&self) -> Result<()> {
+        pi::model_change(&self.spec.root, &self.before, &self.spec.plan, self.repair)
+            .map(|_| ())
+            .map_err(|error| self.spec.native_error(error))
+    }
 }
 
 pub fn manage(command: Command) -> Result<()> {
@@ -662,31 +1130,46 @@ pub fn manage(command: Command) -> Result<()> {
     spec.validate(&spec.data_dir, &spec.profile)?;
 
     let dir = lock(&spec.data_dir, &spec.profile, false, false)?;
-    let recorded = owner(dir.as_ref(), &spec);
-    let inspected = recorded
-        .as_ref()
-        .map_err(Clone::clone)
-        .and_then(|owner| inspect(&spec, owner.as_ref()));
+    let recorded = owner(dir.as_ref(), &spec)?;
+    let previous = recorded.as_ref();
+    let inspected = inspect(&spec, previous);
+    // Resolving a plan can inspect native authentication metadata.
+    let desired = match &inspected {
+        Ok(_) => Some(Desired::resolve(
+            spec.clone(),
+            previous,
+            command.project.as_deref(),
+        )?),
+        Err(error) if command.action != Action::Show => return Err(error.clone()),
+        Err(_) => None,
+    };
     let pi = check_pi(&spec, explicit);
     if command.action == Action::Show {
+        let native = desired
+            .as_ref()
+            .and_then(|desired| desired.check_native().err());
         let status = match &inspected {
+            Ok(true) if native.is_some() => "unknown",
+            Ok(true)
+                if previous
+                    .zip(desired.as_ref())
+                    .is_some_and(|(owner, desired)| owner.expected.plan != desired.spec.plan) =>
+            {
+                "outdated"
+            }
             Ok(true) => "current",
             Ok(false) => "missing",
             Err(_)
-                if recorded
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_ref)
-                    .is_some_and(|owner| {
-                        owner.state == State::Published && owner.expected != spec
-                    }) =>
+                if previous.is_some_and(|owner| {
+                    owner.state == State::Published && !owner.expected.same_paths(&spec)
+                }) =>
             {
                 "outdated"
             }
             Err(_) => "unknown",
         };
         let ready = if pi.is_ok() { "ready" } else { "unavailable" };
-        let report = format!(
+        let mut report = format!(
             "Profile: {}\nHost: pi\nConfig: valid\nApplied: {status}\nPi: {ready}\nConfig directory: {:?}\nData directory: {:?}\nTools directory: {:?}\nBin directory: {:?}\nPi executable: {:?}\nNative root: {:?}\nLauncher: {:?}\nLocator: {:?}\nLaunch spec: {:?}",
             spec.profile,
             spec.config_dir,
@@ -699,7 +1182,17 @@ pub fn manage(command: Command) -> Result<()> {
             spec.bin_dir.join(locator_name(&spec.profile)),
             spec.spec_path(),
         );
-        let issues: Vec<_> = [inspected.err(), pi.err()].into_iter().flatten().collect();
+        if let Some(desired) = &desired
+            && !desired.report.trim().is_empty()
+        {
+            report.push('\n');
+            report.push_str(desired.report.trim());
+        }
+        let project_issue = desired.and_then(|desired| desired.project_issue);
+        let issues: Vec<_> = [inspected.err(), pi.err(), native, project_issue]
+            .into_iter()
+            .flatten()
+            .collect();
         if issues.is_empty() {
             println!("{report}");
             return Ok(());
@@ -707,11 +1200,19 @@ pub fn manage(command: Command) -> Result<()> {
         eprintln!("{report}");
         return Err(issues.join("\npryce: "));
     }
-    let current = inspected?;
+    let published = inspected?;
+    let desired = desired.expect("successfully inspected Profile");
     pi?;
+    if let Some(error) = desired.project_issue {
+        return Err(error);
+    }
+    desired.check_native()?;
+    let current = published && previous.is_some_and(|owner| owner.expected == desired.spec);
     if current {
+        print_resolution(&desired.report);
         println!("Profile is already current.");
     } else if command.dry_run {
+        print_resolution(&desired.report);
         println!(
             "Would publish Profile outputs.\nLauncher: {:?}\nLocator: {:?}\nLaunch spec: {:?}\nPi executable: {:?}\nNative root: {:?}",
             spec.launcher,
@@ -724,17 +1225,64 @@ pub fn manage(command: Command) -> Result<()> {
         drop(dir);
         let dir = lock(&spec.data_dir, &spec.profile, true, true)?
             .expect("created Profile lock directory");
+        let paths = config::load(&spec.config_dir, &spec.profile)?;
+        let explicit = paths.explicit_pi;
+        let refreshed = Spec::new(
+            spec.config_dir.clone(),
+            spec.profile.clone(),
+            paths,
+            spec.pryce.clone(),
+        );
+        if refreshed.data_dir != spec.data_dir || !refreshed.same_paths(&spec) {
+            return Err(
+                "Profile paths changed during apply. Retry with the intended configuration.".into(),
+            );
+        }
         let previous = owner(Some(&dir), &spec)?;
-        if inspect(&spec, previous.as_ref())? {
+        let published = inspect(&spec, previous.as_ref())?;
+        let desired = Desired::resolve(refreshed, previous.as_ref(), command.project.as_deref())?;
+        if let Some(error) = desired.project_issue {
+            return Err(error);
+        }
+        desired.check_native()?;
+        check_pi(&desired.spec, explicit)?;
+        print_resolution(&desired.report);
+        let Desired {
+            spec,
+            before,
+            project,
+            ..
+        } = desired;
+        if published
+            && previous
+                .as_ref()
+                .is_some_and(|owner| owner.expected == spec)
+        {
             println!("Profile is already current.");
         } else {
-            check_pi(&spec, explicit)?;
             let launcher = spec.launcher.clone();
-            publish(&dir, spec, previous)?;
-            println!("Published Profile launcher at {launcher:?}.");
+            if published {
+                update(
+                    &dir,
+                    spec,
+                    previous.expect("published Profile owner"),
+                    &before,
+                    project.as_deref(),
+                )?;
+                println!("Updated Profile plan for {launcher:?}.");
+            } else {
+                publish(&dir, spec, previous, &before, project.as_deref())?;
+                println!("Published Profile launcher at {launcher:?}.");
+            }
         }
     }
     Ok(())
+}
+
+fn print_resolution(report: &str) {
+    if !report.trim().is_empty() {
+        println!("{}", report.trim());
+    }
 }
 
 fn invoked_entry(invoked: &Path) -> Result<PathBuf> {
@@ -769,6 +1317,41 @@ fn read_locator(dir: &Dir, name: &str) -> Result<Locator> {
         ));
     }
     Ok(locator)
+}
+
+fn project_selection(spec: &Spec) -> Result<Option<&str>> {
+    if spec.projects.is_empty() {
+        return Ok(None);
+    }
+    let cwd = std::fs::canonicalize(".")
+        .map_err(|e| fs::error("cannot resolve the working directory", e))?;
+    let Some((id, project)) = project::nearest(&spec.projects, &cwd) else {
+        return Ok(None);
+    };
+    let remedy = || {
+        format!(
+            "Run: {} apply {} --project {}",
+            spec.command_prefix(),
+            spec.profile,
+            shell_quote(&project.root)
+        )
+    };
+    let output = spec.overlay_output(id)?.expect("indexed overlay");
+    match output.check() {
+        Ok(Found::Matching) if project.overlay.generation != spec.generation => Err(format!(
+            "project overlay is stale for {:?}. {}",
+            project.root,
+            remedy()
+        )),
+        Ok(Found::Matching) => Ok(project.overlay.selection.as_deref()),
+        Ok(Found::Absent) => Err(format!(
+            "project overlay is missing for {:?}. {}",
+            project.root,
+            remedy()
+        )),
+        Ok(Found::Replaced) => Err(output.overlay_conflict()),
+        Err(error) => Err(output.overlay_error(error)),
+    }
 }
 
 pub fn launch(invoked: &Path, args: Vec<OsString>) -> Result<()> {
@@ -817,8 +1400,18 @@ pub fn launch(invoked: &Path, args: Vec<OsString>) -> Result<()> {
     check_pi(&spec, explicit).map_err(|error| {
         format!("{error} If changing the published path, clean the Profile before applying again.")
     })?;
+    let mut host = process::Command::new(&spec.executable);
+    pi::prepare(
+        &mut host,
+        &args,
+        &spec.config_dir,
+        &spec.root,
+        &spec.plan,
+        project_selection(&spec)?,
+    )
+    .map_err(|error| spec.native_error(error))?;
     // The lock's close-on-exec descriptor protects validation through process handoff.
-    let error = process::Command::new(&spec.executable)
+    let error = host
         .args(args)
         .env("PI_CODING_AGENT_DIR", &spec.root)
         .env("PRYCE_PROFILE", name)
