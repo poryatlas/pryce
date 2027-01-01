@@ -4,8 +4,9 @@ use crate::{
     fs::{self, Contents, Dir, Identity},
     pi,
     project::{self, Overlay, Registration},
+    proxy::{self, Proxies},
     resolve::{self, Plan},
-    valid_name,
+    tools, valid_name,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -103,6 +104,13 @@ fn spec_path(data: &Path, name: &str) -> PathBuf {
         .join("launch.json")
 }
 
+fn reserved_tree(data: &Path, path: &Path) -> Option<PathBuf> {
+    ["roots", "compiled", "profiles"]
+        .into_iter()
+        .map(|name| data.join(name))
+        .find(|tree| path.starts_with(tree))
+}
+
 fn locator_name(name: &str) -> String {
     format!(".{name}.pryce.json")
 }
@@ -139,14 +147,20 @@ fn shell_quote(path: &Path) -> String {
 }
 
 impl Spec {
-    fn new(config_dir: PathBuf, profile: String, paths: config::Paths, pryce: PathBuf) -> Self {
-        Self {
+    fn load(
+        config_dir: &Path,
+        profile: &str,
+        pryce: PathBuf,
+    ) -> Result<(Self, config::Layers, bool)> {
+        let layers = config::layers(config_dir, profile)?;
+        let paths = config::paths(config_dir, &layers.1)?;
+        let spec = Self {
             version: VERSION,
             host: "pi".into(),
-            root: paths.data.join("roots").join(&profile),
-            launcher: paths.bin.join(&profile),
-            profile,
-            config_dir,
+            root: paths.data.join("roots").join(profile),
+            launcher: paths.bin.join(profile),
+            profile: profile.to_owned(),
+            config_dir: config_dir.to_owned(),
             data_dir: paths.data,
             tools_dir: paths.tools,
             bin_dir: paths.bin,
@@ -155,7 +169,9 @@ impl Spec {
             plan: Plan::default(),
             generation: None,
             projects: project::Index::new(),
-        }
+        };
+        spec.validate(&spec.data_dir, profile)?;
+        Ok((spec, layers, paths.explicit_pi))
     }
 
     fn spec_path(&self) -> PathBuf {
@@ -208,14 +224,10 @@ impl Spec {
                 "launch spec paths or Profile identity do not match. {RECOVER}"
             ));
         }
-        for reserved in ["roots", "compiled", "profiles"] {
-            let reserved = data.join(reserved);
-            if self.launcher.starts_with(&reserved) {
-                return Err(
-                    "launcher path overlaps Pryce state. Set bin_dir to a separate directory."
-                        .into(),
-                );
-            }
+        if reserved_tree(data, &self.launcher).is_some() {
+            return Err(
+                "launcher path overlaps Pryce state. Set bin_dir to a separate directory.".into(),
+            );
         }
         if self.config_dir.starts_with(data.join("roots")) {
             return Err(
@@ -243,6 +255,42 @@ impl Spec {
             && self.tools_dir == other.tools_dir
             && self.executable == other.executable
             && self.pryce == other.pryce
+    }
+
+    fn check_install_paths(&self) -> Result<()> {
+        let tool = self.tools_dir.join("pi");
+        if let Some(tree) = reserved_tree(&self.data_dir, &tool) {
+            return Err(format!(
+                "Pi installation path conflict at {tool:?}: overlaps Pryce state at {tree:?}. Set tools_dir outside this directory."
+            ));
+        }
+        let current = tool.join("current");
+        let ownership = owner_dir(&self.data_dir, &self.profile).join(OWNER);
+        let locator = self.bin_dir.join(locator_name(&self.profile));
+        let spec_path = self.spec_path();
+        let directories = [&self.config_dir, &self.data_dir, &self.bin_dir];
+        let outputs = [&spec_path, &self.launcher, &locator, &ownership];
+        let conflict = directories
+            .into_iter()
+            .find(|dir| dir.starts_with(&current))
+            .or_else(|| {
+                outputs
+                    .into_iter()
+                    .find(|path| tool.starts_with(path) || path.starts_with(&current))
+            });
+        if let Some(path) = conflict {
+            return Err(format!(
+                "Pi installation path conflict at {tool:?} or {current:?}: overlaps {path:?}. Set tools_dir or bin_dir to keep the paths separate."
+            ));
+        }
+        Ok(())
+    }
+
+    fn installation(&self, layers: &config::Layers) -> Result<Option<(Proxies, Option<String>)>> {
+        if !tools::preflight(&self.tools_dir, &self.executable)? {
+            return Ok(None);
+        }
+        resolve::install_policy(layers).map(Some)
     }
 
     fn launch_output(&self, id: Option<Identity>) -> Result<Output> {
@@ -551,33 +599,6 @@ fn root_identity(path: &Path) -> Result<Option<Identity>> {
     let metadata = std::fs::metadata(dir.entry("."))
         .map_err(|e| fs::error("cannot inspect native root", e))?;
     Ok(Some(Identity::from(&metadata)))
-}
-
-fn check_pi(spec: &Spec, explicit: bool) -> Result<()> {
-    let remedy = if explicit {
-        "Set [hosts.pi] executable in config.local.toml to an executable Pi file."
-    } else {
-        "Put an executable Pi file at tools_dir/pi/current/bin/pi or set [hosts.pi] executable in config.local.toml."
-    };
-    let pi = std::fs::metadata(&spec.executable)
-        .ok()
-        .filter(std::fs::Metadata::is_file)
-        .filter(|_| fs::executable(&spec.executable))
-        .ok_or_else(|| {
-            format!(
-                "Pi executable is missing or cannot be executed at {:?}. {remedy}",
-                spec.executable
-            )
-        })?;
-    let this = std::fs::metadata("/proc/self/exe")
-        .map_err(|e| fs::error("cannot identify the running Pryce binary", e))?;
-    if Identity::from(&pi) == Identity::from(&this) {
-        return Err(format!(
-            "selected Pi executable at {:?} points back to Pryce. {remedy}",
-            spec.executable
-        ));
-    }
-    Ok(())
 }
 
 fn inspect(spec: &Spec, owner: Option<&Owner>) -> Result<bool> {
@@ -1019,14 +1040,20 @@ struct Desired {
     repair: bool,
     project: Option<String>,
     project_issue: Option<String>,
+    project_proxy: Option<String>,
     report: String,
 }
 
 impl Desired {
-    fn resolve(mut spec: Spec, owner: Option<&Owner>, path: Option<&Path>) -> Result<Self> {
+    fn resolve(
+        mut spec: Spec,
+        layers: config::Layers,
+        owner: Option<&Owner>,
+        path: Option<&Path>,
+    ) -> Result<Self> {
         let empty = Plan::default();
         let last = owner.map(Owner::native_plan).transpose()?.unwrap_or(&empty);
-        let (plan, report) = resolve::base(&spec.config_dir, &spec.profile, &spec.root, last)?;
+        let (plan, report) = resolve::base(layers, &spec.config_dir, &spec.root, last)?;
         if let Some(owner) = owner {
             spec.generation.clone_from(&owner.expected.generation);
             spec.projects.clone_from(&owner.expected.projects);
@@ -1042,6 +1069,7 @@ impl Desired {
             report,
             project: None,
             project_issue: None,
+            project_proxy: None,
         };
         if let Some(path) = path {
             desired.resolve_project(path)?;
@@ -1057,12 +1085,11 @@ impl Desired {
         if previous.is_some_and(|project| project.root != root) {
             return Err("project ID collides with a different registered root".into());
         }
-        let (selection, sources) =
-            resolve::overlay(&spec.config_dir, &spec.profile, &root, &id, &spec.plan)?;
-        let overlay = Overlay {
-            generation: spec.generation.clone(),
-            selection,
-        };
+        let (mut overlay, sources) =
+            resolve::overlay(&spec.config_dir, &spec.profile, &root, &id, &spec.plan)
+                .map_err(|error| error.message)?;
+        overlay.generation.clone_from(&spec.generation);
+        self.project_proxy.clone_from(&overlay.proxy);
         let output = spec.overlay_output(&id)?.unwrap_or_else(|| Output {
             label: "project overlay",
             path: project::path(&spec.data_dir, &id, &spec.profile),
@@ -1113,6 +1140,184 @@ impl Desired {
     }
 }
 
+fn show_sources(
+    spec: &Spec,
+    layers: config::Layers,
+    path: Option<&Path>,
+    report: &mut String,
+) -> (&'static str, Option<String>) {
+    let project = path
+        .map(|path| {
+            let root = project::canonical(path, false)?;
+            let id = project::id(&root);
+            report.push_str(&format!("Project ID: {id}\nProject root: {root:?}\n"));
+            Ok((root, id))
+        })
+        .transpose();
+    let (plan, sources) = match resolve::source(layers) {
+        Ok(result) => result,
+        Err(error) => return ("invalid", Some(error)),
+    };
+    report.push_str(&sources);
+    match project {
+        Ok(Some((root, id))) => {
+            match resolve::overlay(&spec.config_dir, &spec.profile, &root, &id, &plan) {
+                Ok((_, sources)) => report.push_str(&sources),
+                Err(error) if error.unreadable => return ("unknown", Some(error.message)),
+                Err(error) => return ("invalid", Some(error.message)),
+            }
+        }
+        Ok(None) => {}
+        Err(error) => return ("unknown", Some(error)),
+    }
+    ("valid", None)
+}
+
+fn show(
+    spec: Spec,
+    layers: config::Layers,
+    recorded: Result<Option<Owner>>,
+    explicit: bool,
+    path: Option<&Path>,
+) -> Result<()> {
+    let previous = recorded.as_ref().ok().and_then(Option::as_ref);
+    let inspected = recorded
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|_| inspect(&spec, previous));
+    let mut source_report = String::new();
+    // With failed inspection, use only source configuration. Ownership errors take priority.
+    let (desired, config_status, source_issue) = match (&inspected, &recorded) {
+        (Ok(_), _) => (
+            Some(Desired::resolve(spec.clone(), layers, previous, path)?),
+            "valid",
+            None,
+        ),
+        (_, Ok(_)) => {
+            let (status, issue) = show_sources(&spec, layers, path, &mut source_report);
+            (None, status, issue)
+        }
+        _ => (None, "unknown", None),
+    };
+    let pi = tools::check_pi(&spec.executable, explicit);
+    let native = desired
+        .as_ref()
+        .and_then(|desired| desired.check_native().err());
+    let status = match &inspected {
+        Ok(true) if native.is_some() => "unknown",
+        Ok(true)
+            if previous
+                .zip(desired.as_ref())
+                .is_some_and(|(owner, desired)| owner.expected.plan != desired.spec.plan) =>
+        {
+            "outdated"
+        }
+        Ok(true) => "current",
+        Ok(false) => "missing",
+        Err(_)
+            if previous.is_some_and(|owner| {
+                owner.state == State::Published && !owner.expected.same_paths(&spec)
+            }) =>
+        {
+            "outdated"
+        }
+        Err(_) => "unknown",
+    };
+    let ready = if pi.is_ok() { "ready" } else { "unavailable" };
+    let mut report = format!(
+        "Profile: {}\nHost: pi\nConfig: {config_status}\nApplied: {status}\nPi: {ready}\nConfig directory: {:?}\nData directory: {:?}\nTools directory: {:?}\nBin directory: {:?}\nPi executable: {:?}\nNative root: {:?}\nLauncher: {:?}\nLocator: {:?}\nLaunch spec: {:?}",
+        spec.profile,
+        spec.config_dir,
+        spec.data_dir,
+        spec.tools_dir,
+        spec.bin_dir,
+        spec.executable,
+        spec.root,
+        spec.launcher,
+        spec.bin_dir.join(locator_name(&spec.profile)),
+        spec.spec_path(),
+    );
+    let sources = desired
+        .as_ref()
+        .map_or(source_report.as_str(), |desired| desired.report.as_str())
+        .trim();
+    if !sources.is_empty() {
+        report.push('\n');
+        report.push_str(sources);
+    }
+    let proxy_issue = desired.as_ref().and_then(|desired| {
+        let plan = &desired.spec.plan;
+        let choice = desired.project_proxy.as_deref().or(plan.proxy.as_deref());
+        if choice.is_none() && plan.proxies.is_empty() {
+            return None;
+        }
+        match proxy::show(&plan.proxies, choice) {
+            Ok(status) => {
+                report.push_str("\nProxy status: ");
+                report.push_str(&status);
+                None
+            }
+            Err(error) => Some(error),
+        }
+    });
+    let project_issue = desired.and_then(|desired| desired.project_issue);
+    let issues: Vec<_> = [
+        inspected.err(),
+        source_issue,
+        pi.err(),
+        native,
+        project_issue,
+        proxy_issue,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if issues.is_empty() {
+        println!("{report}");
+        return Ok(());
+    }
+    eprintln!("{report}");
+    Err(issues.join("\npryce: "))
+}
+
+struct Apply {
+    desired: Desired,
+    published: bool,
+    current: bool,
+    installation: Option<(Proxies, Option<String>)>,
+}
+
+fn apply_preflight(
+    spec: &Spec,
+    layers: config::Layers,
+    previous: Option<&Owner>,
+    explicit: bool,
+    command: &Command,
+) -> Result<Apply> {
+    let pi = tools::check_pi(&spec.executable, explicit);
+    let needs_install = command.install && !explicit && pi.is_err();
+    if needs_install {
+        spec.check_install_paths()?;
+    }
+    let published = inspect(spec, previous)?;
+    let installation = if needs_install {
+        spec.installation(&layers)
+    } else {
+        pi.map(|()| None)
+    };
+    let desired = Desired::resolve(spec.clone(), layers, previous, command.project.as_deref())?;
+    if let Some(error) = desired.project_issue {
+        return Err(error);
+    }
+    desired.check_native()?;
+    Ok(Apply {
+        current: published && previous.is_some_and(|owner| owner.expected == desired.spec),
+        desired,
+        published,
+        installation: installation?,
+    })
+}
+
 pub fn manage(command: Command) -> Result<()> {
     let config_dir = config::config_dir(&command)?;
     match command.action {
@@ -1124,95 +1329,27 @@ pub fn manage(command: Command) -> Result<()> {
         Action::Clean => return clean(&config_dir, &command),
         _ => {}
     }
-    let paths = config::load(&config_dir, &command.name)?;
-    let explicit = paths.explicit_pi;
-    let spec = Spec::new(config_dir, command.name, paths, current_exe()?);
-    spec.validate(&spec.data_dir, &spec.profile)?;
-
-    let dir = lock(&spec.data_dir, &spec.profile, false, false)?;
-    let recorded = owner(dir.as_ref(), &spec)?;
-    let previous = recorded.as_ref();
-    let inspected = inspect(&spec, previous);
-    // Resolving a plan can inspect native authentication metadata.
-    let desired = match &inspected {
-        Ok(_) => Some(Desired::resolve(
-            spec.clone(),
-            previous,
-            command.project.as_deref(),
-        )?),
-        Err(error) if command.action != Action::Show => return Err(error.clone()),
-        Err(_) => None,
-    };
-    let pi = check_pi(&spec, explicit);
+    let (spec, layers, explicit) = Spec::load(&config_dir, &command.name, current_exe()?)?;
+    let dir = lock(&spec.data_dir, &spec.profile, false, false);
+    let recorded = dir
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|dir| owner(dir.as_ref(), &spec));
     if command.action == Action::Show {
-        let native = desired
-            .as_ref()
-            .and_then(|desired| desired.check_native().err());
-        let status = match &inspected {
-            Ok(true) if native.is_some() => "unknown",
-            Ok(true)
-                if previous
-                    .zip(desired.as_ref())
-                    .is_some_and(|(owner, desired)| owner.expected.plan != desired.spec.plan) =>
-            {
-                "outdated"
-            }
-            Ok(true) => "current",
-            Ok(false) => "missing",
-            Err(_)
-                if previous.is_some_and(|owner| {
-                    owner.state == State::Published && !owner.expected.same_paths(&spec)
-                }) =>
-            {
-                "outdated"
-            }
-            Err(_) => "unknown",
-        };
-        let ready = if pi.is_ok() { "ready" } else { "unavailable" };
-        let mut report = format!(
-            "Profile: {}\nHost: pi\nConfig: valid\nApplied: {status}\nPi: {ready}\nConfig directory: {:?}\nData directory: {:?}\nTools directory: {:?}\nBin directory: {:?}\nPi executable: {:?}\nNative root: {:?}\nLauncher: {:?}\nLocator: {:?}\nLaunch spec: {:?}",
-            spec.profile,
-            spec.config_dir,
-            spec.data_dir,
-            spec.tools_dir,
-            spec.bin_dir,
-            spec.executable,
-            spec.root,
-            spec.launcher,
-            spec.bin_dir.join(locator_name(&spec.profile)),
-            spec.spec_path(),
-        );
-        if let Some(desired) = &desired
-            && !desired.report.trim().is_empty()
-        {
-            report.push('\n');
-            report.push_str(desired.report.trim());
-        }
-        let project_issue = desired.and_then(|desired| desired.project_issue);
-        let issues: Vec<_> = [inspected.err(), pi.err(), native, project_issue]
-            .into_iter()
-            .flatten()
-            .collect();
-        if issues.is_empty() {
-            println!("{report}");
-            return Ok(());
-        }
-        eprintln!("{report}");
-        return Err(issues.join("\npryce: "));
+        return show(spec, layers, recorded, explicit, command.project.as_deref());
     }
-    let published = inspected?;
-    let desired = desired.expect("successfully inspected Profile");
-    pi?;
-    if let Some(error) = desired.project_issue {
-        return Err(error);
+    let apply = apply_preflight(&spec, layers, recorded?.as_ref(), explicit, &command)?;
+    let needs_install = apply.installation.is_some();
+    if command.dry_run && needs_install {
+        println!("Would install Pi in the default tool directory.");
     }
-    desired.check_native()?;
-    let current = published && previous.is_some_and(|owner| owner.expected == desired.spec);
-    if current {
-        print_resolution(&desired.report);
+    if apply.current && (!needs_install || command.dry_run) {
+        print_resolution(&apply.desired.report);
         println!("Profile is already current.");
-    } else if command.dry_run {
-        print_resolution(&desired.report);
+        return Ok(());
+    }
+    if command.dry_run {
+        print_resolution(&apply.desired.report);
         println!(
             "Would publish Profile outputs.\nLauncher: {:?}\nLocator: {:?}\nLaunch spec: {:?}\nPi executable: {:?}\nNative root: {:?}",
             spec.launcher,
@@ -1221,59 +1358,51 @@ pub fn manage(command: Command) -> Result<()> {
             spec.executable,
             spec.root
         );
-    } else {
-        drop(dir);
-        let dir = lock(&spec.data_dir, &spec.profile, true, true)?
-            .expect("created Profile lock directory");
-        let paths = config::load(&spec.config_dir, &spec.profile)?;
-        let explicit = paths.explicit_pi;
-        let refreshed = Spec::new(
-            spec.config_dir.clone(),
-            spec.profile.clone(),
-            paths,
-            spec.pryce.clone(),
+        return Ok(());
+    }
+
+    drop(dir);
+    let dir =
+        lock(&spec.data_dir, &spec.profile, true, true)?.expect("created Profile lock directory");
+    let (refreshed, layers, explicit) = Spec::load(&config_dir, &command.name, spec.pryce.clone())?;
+    if refreshed.data_dir != spec.data_dir || !refreshed.same_paths(&spec) {
+        return Err(
+            "Profile paths changed during apply. Retry with the intended configuration.".into(),
         );
-        if refreshed.data_dir != spec.data_dir || !refreshed.same_paths(&spec) {
-            return Err(
-                "Profile paths changed during apply. Retry with the intended configuration.".into(),
-            );
-        }
-        let previous = owner(Some(&dir), &spec)?;
-        let published = inspect(&spec, previous.as_ref())?;
-        let desired = Desired::resolve(refreshed, previous.as_ref(), command.project.as_deref())?;
-        if let Some(error) = desired.project_issue {
-            return Err(error);
-        }
-        desired.check_native()?;
-        check_pi(&desired.spec, explicit)?;
-        print_resolution(&desired.report);
-        let Desired {
-            spec,
-            before,
-            project,
-            ..
-        } = desired;
-        if published
-            && previous
-                .as_ref()
-                .is_some_and(|owner| owner.expected == spec)
-        {
-            println!("Profile is already current.");
+    }
+    let previous = owner(Some(&dir), &refreshed)?;
+    let apply = apply_preflight(&refreshed, layers, previous.as_ref(), explicit, &command)?;
+    if let Some((proxies, choice)) = apply.installation {
+        tools::install(
+            &refreshed.tools_dir,
+            &refreshed.executable,
+            &proxies,
+            choice.as_deref(),
+        )?;
+    }
+    print_resolution(&apply.desired.report);
+    let Desired {
+        spec,
+        before,
+        project,
+        ..
+    } = apply.desired;
+    if apply.current {
+        println!("Profile is already current.");
+    } else {
+        let launcher = spec.launcher.clone();
+        if apply.published {
+            update(
+                &dir,
+                spec,
+                previous.expect("published Profile owner"),
+                &before,
+                project.as_deref(),
+            )?;
+            println!("Updated Profile plan for {launcher:?}.");
         } else {
-            let launcher = spec.launcher.clone();
-            if published {
-                update(
-                    &dir,
-                    spec,
-                    previous.expect("published Profile owner"),
-                    &before,
-                    project.as_deref(),
-                )?;
-                println!("Updated Profile plan for {launcher:?}.");
-            } else {
-                publish(&dir, spec, previous, &before, project.as_deref())?;
-                println!("Published Profile launcher at {launcher:?}.");
-            }
+            publish(&dir, spec, previous, &before, project.as_deref())?;
+            println!("Published Profile launcher at {launcher:?}.");
         }
     }
     Ok(())
@@ -1319,7 +1448,7 @@ fn read_locator(dir: &Dir, name: &str) -> Result<Locator> {
     Ok(locator)
 }
 
-fn project_selection(spec: &Spec) -> Result<Option<&str>> {
+fn project_selection(spec: &Spec) -> Result<Option<&Overlay>> {
     if spec.projects.is_empty() {
         return Ok(None);
     }
@@ -1343,7 +1472,7 @@ fn project_selection(spec: &Spec) -> Result<Option<&str>> {
             project.root,
             remedy()
         )),
-        Ok(Found::Matching) => Ok(project.overlay.selection.as_deref()),
+        Ok(Found::Matching) => Ok(Some(&project.overlay)),
         Ok(Found::Absent) => Err(format!(
             "project overlay is missing for {:?}. {}",
             project.root,
@@ -1397,19 +1526,32 @@ pub fn launch(invoked: &Path, args: Vec<OsString>) -> Result<()> {
     }
     inspect(&spec, Some(&owner))?;
     let explicit = spec.executable != spec.tools_dir.join("pi/current/bin/pi");
-    check_pi(&spec, explicit).map_err(|error| {
+    tools::check_pi(&spec.executable, explicit).map_err(|error| {
         format!("{error} If changing the published path, clean the Profile before applying again.")
     })?;
     let mut host = process::Command::new(&spec.executable);
+    let overlay = project_selection(&spec)?;
     pi::prepare(
         &mut host,
         &args,
         &spec.config_dir,
         &spec.root,
         &spec.plan,
-        project_selection(&spec)?,
+        overlay.and_then(|overlay| overlay.selection.as_deref()),
     )
     .map_err(|error| spec.native_error(error))?;
+    let one_shot = match env::var("PRYCE_PROXY") {
+        Ok(choice) => Some(choice),
+        Err(env::VarError::NotPresent) => None,
+        Err(env::VarError::NotUnicode(_)) => {
+            return Err("invalid PRYCE_PROXY. Select a defined proxy, off or inherit.".into());
+        }
+    };
+    let choice = one_shot
+        .as_deref()
+        .or(overlay.and_then(|overlay| overlay.proxy.as_deref()))
+        .or(spec.plan.proxy.as_deref());
+    proxy::configure(&mut host, &spec.plan.proxies, choice, false)?;
     // The lock's close-on-exec descriptor protects validation through process handoff.
     let error = host
         .args(args)

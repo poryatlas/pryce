@@ -28,7 +28,9 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.2 development build** — Pi Profiles on Linux and WSL2 support named accounts, non-secret environment settings and per-project model choices. On WSL2 x86_64, two projects made parallel direct Pi RPC requests with different initial models. A separate T3 Code run discovered the managed model and received the expected streaming reply in a fresh Pi RPC session. Both runs used loopback endpoints and synthetic credentials. [Verification record](docs/ROADMAP.md#m12--isolate-accounts-and-concurrent-projects).
+> **M1.3 development build** — Pi Profiles add proxy selection and opt-in Pi installation. WSL2 x86_64 checks covered installation from the official npm registry through a configured proxy, a synthetic Pi model request through a named loopback HTTP proxy, concurrent direct Pi RPC and a separate T3 Code loopback RPC run. Native Linux, ARM64 execution, remote CI, external cloud model traffic and HTTPS CONNECT for Pi model traffic remain unverified for this candidate. [M1.3 verification record](docs/ROADMAP.md#m13--handle-network-setup-and-installation).
+>
+> In M1.2 on WSL2 x86_64, two projects made parallel direct Pi RPC requests with different initial models. A separate T3 Code run discovered the managed model and received the expected streaming reply in a fresh Pi RPC session. Both runs used loopback endpoints and synthetic credentials. [M1.2 verification record](docs/ROADMAP.md#m12--isolate-accounts-and-concurrent-projects).
 
 Pryce publishes a named launcher for the same **Profile** from a terminal or T3 Code. Each Profile, such as `pi-work`, gives Pi its own directory for native login, preferences and sessions.
 
@@ -48,9 +50,11 @@ The version is `pryce 0.1.0-dev`. Bare `pryce` also displays help.
 
 ## Launch your first Pi Profile
 
-The walkthrough builds Pryce and prepares an already installed Pi before checking the Profile. It uses a temporary HOME and fresh config for a smoke test. Use your usual HOME and persistent directories for daily use and login. [First Profile walkthrough](docs/CONFIG.md#start-with-one-native-profile).
+Build Pryce and choose an existing Pi or a fresh install. The walkthrough uses a temporary HOME and fresh config for a smoke test. Use your usual HOME and persistent directories for daily use and login. [First Profile walkthrough](docs/CONFIG.md#start-with-one-native-profile).
 
 `init pi-work --host pi --no-input` fills in missing configuration files. `show pi-work` reports configuration validity, published state and executable readiness. `apply pi-work --dry-run` previews publication without writes, and `apply pi-work` publishes the launcher. To preview removal, use `clean pi-work --dry-run`. Each command accepts `--config-dir <path>` before or after the subcommand. See [path overrides and Pi lookup](docs/CONFIG.md#m11-configuration-and-recovery).
+
+If publication inspection fails, `show` limits validation to source files, including any requested project. It reports `valid` for verified sources, `invalid` for source errors or `unknown` when evidence is insufficient. Ownership errors take priority. This path skips credential reads and proxy probes and exits nonzero. [Recovery steps](docs/CONFIG.md#recover-and-republish).
 
 Relative paths in `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` start from the management command's working directory. In `config.local.toml`, relative `data_dir`, `tools_dir`, `bin_dir` and `[hosts.pi] executable` paths start from the config directory. `~` expands using `HOME` in either case.
 
@@ -58,11 +62,19 @@ Use real directory components for configuration and Pryce-managed directories. T
 
 Leave model selection to Pi to keep its native defaults, or select a published model using native login or an explicit credential reference. Register project model choices with `pryce apply pi-work --project .` at each project root. The closest registration uses an enabled model on the Profile's default account. [Six-layer configuration and project walkthrough](docs/CONFIG.md#m12-layered-configuration).
 
+## Install Pi or select a proxy
+
+Run `pryce apply pi-work --install` to install a missing default Pi through an isolated npm prefix. Have `node` and `npm` on `PATH` (Node.js 22.19+ for Pi 1.12.0). Pryce reuses an existing usable Pi. Fix an invalid executable override. If `<tools_dir>/pi/current` is broken, repair it or move it aside before retrying. After repair, `Profile is already current.` describes the Profile publication. Use `pryce show pi-work` to confirm `Pi: ready` and run the reported launcher with `--version`. `clean` keeps tools and native state. [Installation steps](docs/CONFIG.md#install-pi-with-pryce).
+
+For a fresh install, keep `<tools_dir>/pi` outside the `roots`, `compiled` and `profiles` trees under `data_dir`, including the project `overlay.json` paths. `bin_dir = "<tools_dir>/pi"` is valid for a non-conflicting launcher such as `pi-work`, a sibling of `current`. Pryce rechecks configuration and publication under the Profile lock and the target under the tool lock. To resolve a reported conflict, adjust `tools_dir` or `bin_dir` and rerun `apply pi-work --install --dry-run`.
+
+By default, Pi inherits proxy settings from its caller. Use `off` to clear them or configure a named HTTP proxy. A local project can select a defined proxy or `off`. `PRYCE_PROXY=off pi-work --version` overrides the choice for one launch when the launcher is on `PATH`. npm uses the global proxy policy. Exhausting the one-second proxy resolution budget returns an error and prevents direct fallback for launch or installation. `show` can check static TCP reachability, and dry runs skip all probes and installation. TCP reachability alone cannot verify provider traffic. [Proxy example](docs/CONFIG.md#choose-a-proxy).
+
 ## Check T3 Code provider settings
 
 Use the [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) with the same two Skills planned for Codex CLI and AGY. [`env-audit`](library/skills/env-audit/SKILL.md) compares launcher paths, shared variables and proxy settings across selected instances. [`configure-env`](library/skills/configure-env/SKILL.md) groups common fixes and lists individual exceptions. Edit the settings in T3 Code and ask for a recheck. Neither Skill writes T3 settings or restarts services.
 
-For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The launcher takes its settings from published files and runs without shell initialization or caller-supplied `PRYCE_*` variables. Pryce leaves T3 settings under your control. See the [launcher instructions and separate multi-provider audit](docs/T3_CODE.md).
+For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The launcher reads published settings without shell initialization. Node, inherited proxy variables and any explicit credential source variable must be available to the provider process when needed. Pryce leaves T3 settings under your control. [Launcher setup and multi-provider audit](docs/T3_CODE.md).
 
 ## Clean and recover
 
@@ -71,7 +83,7 @@ For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The l
 
 ## Planned scope
 
-Proxy selection and installation are planned for M1.3, assets and starter options for M1.4, and JSON output, bare listing and snapshot restore for M1.5. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands, a 4,000-line production target and a hard limit of 5,000. Optional observation is a later milestone.
+Assets and starter options are planned for M1.4. M1.5 covers unified `show` diagnostics, installation feedback, JSON output, bare listing and snapshot restore. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands. M1.3 uses 4,059 production Rust lines within its temporary 4,150-line allowance. P0 has a 4,000-line target and a 5,000-line hard ceiling. Optional observation is a later milestone. [Production budget](docs/DESIGN.md#production-budget).
 
 ## Documents
 

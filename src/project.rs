@@ -16,11 +16,13 @@ pub struct Registration {
     pub receipt: Option<fs::Identity>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Overlay {
     pub generation: Option<String>,
     pub selection: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
 }
 
 pub fn id(root: &Path) -> String {

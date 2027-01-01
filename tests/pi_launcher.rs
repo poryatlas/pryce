@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "pi_launcher/m1_2.rs"]
 mod m1_2;
+#[path = "pi_launcher/m1_3.rs"]
+mod m1_3;
 
 const PRYCE: &str = env!("CARGO_BIN_EXE_pryce");
 const PROFILE: &str = "pi-work";
@@ -884,7 +886,8 @@ fn cli_misuse_exits_two_before_writing() {
         &["init", PROFILE, "--host", "omp"],
         &["init", PROFILE, "--host", PRIVATE_FIXTURE_VALUE],
         &["show", PROFILE, "--json"],
-        &["apply", PROFILE, "--install"],
+        &["show", PROFILE, "--install"],
+        &["apply", PROFILE, "--install", "--install"],
         &["init", PROFILE, "--host", "pi", "--starter"],
         &["apply", PROFILE, "--restore"],
         &["show", PROFILE, "--project"],

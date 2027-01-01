@@ -13,7 +13,11 @@ mod profile;
 #[cfg(target_os = "linux")]
 mod project;
 #[cfg(target_os = "linux")]
+mod proxy;
+#[cfg(target_os = "linux")]
 mod resolve;
+#[cfg(target_os = "linux")]
+mod tools;
 
 #[cfg(target_os = "linux")]
 type Result<T> = std::result::Result<T, String>;
@@ -25,12 +29,12 @@ Usage:
   pryce [--help | --version]
   pryce init <profile> --host pi [--no-input]
   pryce show <profile> [--project <path>]
-  pryce apply <profile> [--dry-run] [--project <path>]
+  pryce apply <profile> [--dry-run] [--project <path>] [--install]
   pryce clean <profile> [--dry-run] [--project <path>]
 
 On Linux and WSL2, pass --config-dir <path> before or after any command.
-Provide an external Pi executable at <tools_dir>/pi/current/bin/pi or set
-[hosts.pi] executable in config.local.toml.
+Use apply --install to provision a missing default Pi. To use an external Pi,
+place it at <tools_dir>/pi/current/bin/pi or set [hosts.pi] executable in config.local.toml.
 Run clean before changing published paths or recovering an interrupted publication.";
 
 #[cfg(not(target_os = "linux"))]

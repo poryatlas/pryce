@@ -4,7 +4,7 @@
 
 ## Development status
 
-No tagged release yet. The [M1.2 development build](../README.md#try-the-development-build) extends the Linux/WSL2 Pi launcher with six-layer configuration, named accounts, non-secret environment settings and registered project model choices. It retains help, version reporting and four management commands. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
+No tagged release yet. The [M1.3 development build](../README.md#try-the-development-build) extends the Linux/WSL2 Pi launcher with proxy selection and opt-in Pi installation. The four management commands also support six-layer configuration, named accounts, non-secret environment settings and registered project model choices. The repository includes [CLI tests](../tests/cli.rs), a [Linux CI workflow](../.github/workflows/ci.yml), the design, [predecessor lessons](LESSONS_AND_HARVEST.md), artwork and configuration examples.
 
 The Markdown Skills [`env-audit`](../library/skills/env-audit/SKILL.md) and [`configure-env`](../library/skills/configure-env/SKILL.md) work with the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md) independently of the binary. Starter packaging and full live acceptance remain open.
 
@@ -23,7 +23,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.2 WSL2 x86_64 concurrent direct RPC, independent T3 Code RPC and M1.1 launcher compatibility recorded. |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | The M1.3 candidate fits its temporary line limits and has WSL2 x86_64 evidence for isolated npm installation, loopback proxy traffic, concurrent Pi RPC and T3 Code RPC. |
 | v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
@@ -55,12 +55,32 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 
 #### M1.3 · Handle network setup and installation
 
-- Exercise ordered TCP fallback, argv-based helpers, one-shot overrides, timeout budgets and explicit direct mode. Test the default failure policy, inherited and disabled proxies, and sanitized diagnostics.
-- Check `apply --install` with a fake installer offline and the official upstream channel through a configured proxy in a separate live run. Dry runs and launches never install.
-- Record dispatch-only p50/p95 with probes off. Report helper time, probe time and complete launch latency separately, including unavailable candidates.
+- **Scope** — Ordered HTTP proxy selection with bounded optional helpers, local project and one-shot overrides, static TCP reporting and explicit direct fallback within budget. `apply --install` reuses usable tools and protects the `roots`, `compiled` and `profiles` trees from fresh installation. Preview and apply share preflight, and apply rechecks under the Profile and tool locks. If publication inspection fails, `show` limits configuration validation to the sources. [Proxy configuration](CONFIG.md#choose-a-proxy) · [Installation](CONFIG.md#install-pi-with-pryce) · [Recovery](CONFIG.md#recover-and-republish).
+- **Offline coverage** — Synthetic fixtures, loopback TCP and fake npm cover ordered fallback, budget exhaustion, unsupported SOCKS5, helper isolation, read-only previews, protected paths, legal nesting, lock rechecks, existing tool reuse and source-only checks after publication inspection fails. In a targeted recheck, preview and apply rejected an installation under a project overlay slot without creating state, invoking npm or publishing. A non-conflicting launcher beside `current` published, ran and cleaned successfully, preserving the tool and root.
+- **WSL2 x86_64 terminal** — With Rust 1.101.0 and external Pi 1.12.0, the isolated first-Profile walkthrough exercised custom directories, read-only previews, current publication on repeat apply, and launcher invocation by name and absolute path. Clean removed the publication and left Pi ready.
+- **WSL2 x86_64 live installation** — With Node.js 22.22.1 and npm 9.2.0, `apply --install` installed `@earendil-works/pi-coding-agent` from the official npm registry through a configured proxy. The install preview, launcher version check and install retry passed. Cleanup preserved the tool and synthetic native root.
+- **WSL2 x86_64 Pi model traffic** — A named loopback HTTP proxy received an absolute-form plain HTTP model request with synthetic authorization from Pi 1.12.0. The launcher handoff and fixed RPC reply matched expectations.
+- **WSL2 x86_64 direct Pi RPC** — Two concurrent Pi 1.12.0 sessions used distinct project models on one native root. Both authenticated requests received the expected loopback replies. The shared model file stayed unchanged and cleanup preserved native state.
+- **WSL2 x86_64 T3 Code RPC** — A private T3 Code 0.1.18 instance launched Pi 1.12.0 through the candidate launcher. T3 reported `ready` and `authenticated`, discovered one model configured with a synthetic secret binding and received the expected streaming reply on the first request in a fresh native Pi RPC session. Clean preserved the model file and one history file. The test ports were closed.
+- **Pending verification** — Independent native Linux verification, ARM64 execution, remote CI, HTTPS CONNECT for Pi model traffic and external cloud model traffic.
+- **Rust budget** — The whole-file counts for commands, configuration and paths, Profile lifecycle, and Pi are 1,407, 2,206 and 446 lines under temporary respective ceilings of 1,450, 2,250 and 450. The sum is 4,059 against an available 4,150, with 850 frozen. The P0 target is 4,000 and the hard ceiling is 5,000. [Production budget](DESIGN.md#production-budget).
+
+Local timing on WSL2 x86_64 used a release-mode build, a fake host and loopback probes. After 24 warmup samples per group, dispatch used 1,000 pairs and other comparisons used 150 pairs. The direct helper used 150 samples. The table reports nearest-rank percentiles of subprocess wall time. Each paired difference subtracts the adjacent baseline wall time from the scenario wall time. These estimates are specific to the test machine and fixture.
+
+| Scenario | Wall time p50 / p95 (ms) | Baseline and wall time p50 / p95 (ms) | Paired difference p50 / p95 (ms) |
+| --- | ---: | --- | ---: |
+| Dispatch with proxy `off` | 2.125 / 2.510 | Direct fake host (0.655 / 0.832) | 1.464 / 1.779 |
+| Explicit account with proxy `off` | 2.311 / 2.591 | Native auth with the same environment (2.108 / 2.433) | 0.183 / 0.464 |
+| One reachable static TCP candidate | 2.274 / 2.655 | Proxy `off` (2.167 / 2.494) | 0.120 / 0.446 |
+| Switch to the next candidate after a refused connection | 2.249 / 2.660 | One reachable static TCP candidate (2.207 / 2.501) | 0.043 / 0.319 |
+| All static candidates refused, launch stops | 1.812 / 2.150 | Successful dispatch with proxy `off` (2.190 / 2.484) | -0.363 / -0.075 |
+| Helper run directly | 2.969 / 3.998 | — | — |
+| Launch with helper followed by TCP probe | 7.051 / 7.939 | One reachable static TCP candidate (2.475 / 3.061) | 4.618 / 5.171 |
+| End-to-end explicit account, helper, probe and fake host | 7.355 / 7.884 | Direct fake host with scenario environment (0.757 / 1.003) | 6.603 / 7.036 |
 
 #### M1.4 · Load assets and check T3 Code settings
 
+- Return the temporary 250 lines from the Profile group before integrating M1.4. Measure the asset changes against a separately reviewed allocation and account for later milestones within the P0 ceiling. [Production budget](DESIGN.md#production-budget).
 - Verify expanded provider compatibility, Skills, Rules, Prompts and native MCP. Retain the M1.2 requirement that a missing optional credential never triggers account substitution. Record Pi's per-field support for add, replace, remove and reset. Reject unsupported project changes.
 - Deliver the minimal offline starter with `env-audit`, `configure-env` and the [T3 Code Playbook](../library/playbooks/orchestrators/t3-code.md), the reference example for the [Skill and Playbook authoring guide](SKILLS.md). Use the editable global manifest. No new CLI command or Rust adapter.
 - Use synthetic [T3 settings](T3_CODE.md) for a managed Pi launcher, two selected providers and an unselected instance. Check Command, shared environment variables, proxy conflicts and an intentional exception. Require redaction, `SKIP` for excluded instances, `MISSING` for confirmed omissions and `UNKNOWN` for unavailable evidence.
@@ -68,7 +88,7 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 
 #### M1.5 · Diagnose, recover and release
 
-- Extend named `show` and add bare listing and `--json`. Verify version reporting, field sources, exact login hints, PATH conflicts, empty JSON and one actionable remedy per blocker. Check invalid sources and missing outputs independently.
+- Extend named `show` and add bare listing and `--json`. Include early semantic errors in the summary when publication inspection succeeds. Report installation and tool repair outcomes separately from the Profile publication status. Verify version reporting, field sources, exact login hints, PATH conflicts, empty JSON and one actionable remedy per blocker. Check invalid sources and missing outputs independently.
 - Interrupt each publication step, recover one Profile with `apply <profile> --restore`, verify unaffected Profiles and retry. Interleave launch with apply, restore and clean. Require a coherent generation or a clear failure. Repeat apply without rotating backups. Preserve unmanaged preferences, user-replaced files, source config, logins and sessions during recovery and cleanup.
 - Record offline fixtures, Linux and WSL2 host versions, terminal and T3 smoke results and CI separately. Do not mark an untested platform or write path as verified.
 

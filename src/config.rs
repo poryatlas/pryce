@@ -1,6 +1,7 @@
 use crate::{
     Result,
     fs::{self, Dir},
+    proxy::Proxies,
     resolve::{Accounts, Catalog, Environment, ModelList, Settings},
     valid_name,
 };
@@ -26,6 +27,7 @@ pub struct Command {
     pub config: Option<PathBuf>,
     pub project: Option<PathBuf>,
     pub dry_run: bool,
+    pub install: bool,
 }
 
 impl Command {
@@ -42,7 +44,8 @@ impl Command {
             "clean" => Action::Clean,
             _ => return None,
         };
-        let (mut name, mut host, mut no_input, mut dry_run) = (None, false, false, false);
+        let (mut name, mut host, mut no_input, mut dry_run, mut install) =
+            (None, false, false, false, false);
         while let Some(arg) = args.next() {
             match arg.to_str()? {
                 "--config-dir" if config.is_none() => config = Some(config_arg(args.next()?)?),
@@ -53,6 +56,7 @@ impl Command {
                     dry_run = true
                 }
                 "--no-input" if action == Action::Init && !no_input => no_input = true,
+                "--install" if action == Action::Apply && !install => install = true,
                 "--host" if action == Action::Init && !host => {
                     if args.next()? != "pi" {
                         return None;
@@ -74,6 +78,7 @@ impl Command {
             config,
             project,
             dry_run,
+            install,
         })
     }
 }
@@ -102,6 +107,7 @@ pub struct Local {
     pub accounts: Accounts,
     pub env: Environment,
     pub unset_env: Vec<String>,
+    pub proxies: Proxies,
 }
 
 #[derive(Default, Deserialize)]
@@ -116,6 +122,7 @@ pub struct Pi {
     executable: Option<PathBuf>,
     pub model: Option<String>,
     pub models: Option<ModelList>,
+    pub proxy: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +143,7 @@ pub struct ProfileLocal {
     pub accounts: Accounts,
     pub env: Environment,
     pub unset_env: Vec<String>,
+    pub proxies: Proxies,
 }
 
 pub struct Paths {
@@ -239,7 +247,7 @@ fn local(config: &Path) -> Result<Local> {
         config,
         "config.local.toml",
         "config.local.toml",
-        "Check machine paths, [hosts.pi] executable, models, accounts and environment settings.",
+        "Check machine paths, [hosts.pi] executable, models, accounts, proxy and environment settings.",
     )
     .map(Option::unwrap_or_default)
 }
@@ -253,7 +261,9 @@ pub fn clean_data(config: &Path) -> Result<PathBuf> {
     data_dir(config, &local)
 }
 
-pub fn layers(config: &Path, name: &str) -> Result<(Global, Local, Profile, ProfileLocal)> {
+pub type Layers = (Global, Local, Profile, ProfileLocal);
+
+pub fn layers(config: &Path, name: &str) -> Result<Layers> {
     let global = read_toml::<Global>(
         config,
         "config.toml",
@@ -273,27 +283,26 @@ pub fn layers(config: &Path, name: &str) -> Result<(Global, Local, Profile, Prof
         &profiles,
         &format!("{name}.local.toml"),
         "Profile local TOML",
-        "Check [settings], [models], [accounts] and environment settings.",
+        "Check [settings], [models], [accounts], proxy and environment settings.",
     )?
     .unwrap_or_default();
     Ok((global, local, profile, profile_local))
 }
 
-pub fn load(config: &Path, name: &str) -> Result<Paths> {
-    let (_, local, _, _) = layers(config, name)?;
-    let data = data_dir(config, &local)?;
-    let tools = match local.tools_dir {
-        Some(path) => resolve(&path, config, "tools_dir")?,
+pub fn paths(config: &Path, local: &Local) -> Result<Paths> {
+    let data = data_dir(config, local)?;
+    let tools = match local.tools_dir.as_deref() {
+        Some(path) => resolve(path, config, "tools_dir")?,
         None => data.join("tools"),
     };
-    let bin = match local.bin_dir {
-        Some(path) => resolve(&path, config, "bin_dir")?,
+    let bin = match local.bin_dir.as_deref() {
+        Some(path) => resolve(path, config, "bin_dir")?,
         None => normalize(&home()?.join(".local/bin"), "default bin directory")?,
     };
-    let executable = local.hosts.pi.executable;
+    let executable = local.hosts.pi.executable.as_deref();
     let explicit_pi = executable.is_some();
     let pi = match executable {
-        Some(path) => resolve(&path, config, "[hosts.pi] executable")?,
+        Some(path) => resolve(path, config, "[hosts.pi] executable")?,
         None => tools.join("pi/current/bin/pi"),
     };
     Ok(Paths {

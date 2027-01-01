@@ -1,12 +1,12 @@
 # Configuring Pryce
 
-The M1.2 development build manages named Pi Profiles on Linux and WSL2 with a usable `/proc`. Each Profile has its own native root. You can leave initial model selection to Pi, or configure named accounts and project-specific model choices. [Development status](ROADMAP.md#development-status).
+Pryce manages named Pi Profiles on Linux and WSL2 with a usable `/proc`. Each Profile has its own native root. You can use Pi's native defaults, or configure named accounts, project-specific model choices and proxy selection. [Development status](ROADMAP.md#development-status).
 
 ## Start with one native Profile
 
 The temporary HOME and fresh configuration are for a smoke test without a login. Use your usual HOME and persistent config, data and launcher directories for daily use and sign-in.
 
-1. Start at the repository root with Git, stable Rust and Cargo (edition 2024), and an independently installed, executable Pi on this Linux or WSL2 system. Keep Pi's runtime available on `PATH` if its installation requires one. Run these blocks in order in the same shell and stop at any error. Build Pryce before selecting a temporary HOME so Cargo can use your existing toolchain.
+1. Start at the repository root with Git, stable Rust and Cargo (edition 2024). Use an existing Pi or [install one explicitly](#install-pi-with-pryce). Run these blocks in order in the same shell and stop at any error. Build Pryce before selecting a temporary HOME so Cargo can use your existing toolchain.
 
    ```sh
    cargo build --locked --target-dir target
@@ -34,7 +34,7 @@ The temporary HOME and fresh configuration are for a smoke test without a login.
    bin_dir = "~/bin"
    ```
 
-   Point the expected tool entry at the already installed Pi. Enter its absolute executable path at the prompt. `ln -sT` fails if the destination already exists.
+   For an existing Pi, point the expected tool entry at its absolute executable path. Keep Pi's runtime on `PATH` if needed. `ln -sT` fails if the destination already exists. For a fresh install, skip this block and follow [Install Pi with Pryce](#install-pi-with-pryce), then return to step 3.
 
    ```sh
    printf '%s' 'Absolute path to your installed Pi executable: '
@@ -78,7 +78,7 @@ The temporary HOME and fresh configuration are for a smoke test without a login.
 - For data, `PRYCE_DATA_DIR` takes precedence over top-level `data_dir` in L2 `config.local.toml`. The default is `$XDG_DATA_HOME/pryce` or `~/.local/share/pryce`. `tools_dir` and `bin_dir` in the same local file default to `<data_dir>/tools` and `~/.local/bin`. Keep local configuration out of Git.
 - Relative `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` paths start from the management command's working directory. For example, `--config-dir ./cfg` and `PRYCE_DATA_DIR=./data` select sibling directories when used from the same working directory. Relative `data_dir`, `tools_dir`, `bin_dir` and `[hosts.pi] executable` paths in `config.local.toml` start from the configuration directory. `~` expands using `HOME` in either case.
 - Use real directory components throughout the config path and paths to Pryce-managed directories, including data and launcher directories. Symlink components in those paths are rejected. The external Pi executable entry may be a symlink.
-- To use Pi directly, add `[hosts.pi]` to `config.local.toml` and set `executable` to the path of the installed program. If that override is invalid, fix or remove it. With the override absent, Pryce checks only `<tools_dir>/pi/current/bin/pi`. Pryce uses `PATH` for locating the named launcher and leaves installing Pi to you.
+- To use Pi directly, add `[hosts.pi]` to `config.local.toml` and set `executable` to the path of the installed program. If that override is invalid, fix or remove it. With the override absent, Pryce checks only `<tools_dir>/pi/current/bin/pi`. Launcher lookup uses `PATH`, and `apply --install` uses it to find npm and Node. Host lookup never scans `PATH` or global installations for Pi.
 - `apply` publishes `<bin_dir>/pi-work` as a symlink to Pryce. The adjacent `.pi-work.pryce.json` holds `version`, `profile` and `spec`. `spec` is the absolute path to `<data_dir>/compiled/profiles/pi-work/launch.json`. The persistent `<data_dir>/profiles/pi-work/owner.json` records the canonical config directory, Profile name and host.
 - Preview with `apply --dry-run` or `clean --dry-run` before changing publication. Both previews and `show` are read-only. [Publication and recovery steps](#recover-and-republish).
 
@@ -99,7 +99,7 @@ Use your persistent config directory for these examples. If you already use `--c
 
 Later layers win even over more specific selectors in earlier layers. L1–L4 accept `[models.<alias>]` catalog entries and `model` and `models` in the selectors above. An alias redefined in a later file replaces its whole entry. A `models = ["work", "fast"]` list replaces the prior list, and `models = []` clears it. For incremental edits, use `models = { remove = ["review"], add = ["fast"] }` with aliases defined in the catalog. Removals run first, additions append unique aliases in order, and the same alias cannot appear in both operations. With a default `model` and no list, only that alias is enabled. An explicit list must include the default. With no default model, Pi chooses its own initial model.
 
-Only L2 and L4 accept `[accounts.<name>]`, `[env]` and top-level `unset_env`. L4 replaces a whole named account and can set or remove individual environment entries. L5 and L6 accept only `model` in the project selectors. Every selection that applies to this Profile must name an enabled model on the base default's account. The last selection wins after all applicable selections pass validation. If a selection fails, fix the layer and selector named in the error, even if another selector would override it.
+Only L2 and L4 accept `[accounts.<name>]`, `[env]` and top-level `unset_env`. L4 replaces a whole named account and can set or remove individual environment entries. L5 and L6 can select `model` in the project selectors, and L6 can also select a proxy. Every applicable model selection must name an enabled model on the base default's account. The last selection wins after all applicable selections pass validation. If a model selection fails, fix the layer and selector named in the error, even if another selector would override it.
 
 ### Configure two providers
 
@@ -164,7 +164,7 @@ unset_env = ["PAGER"]
 EDITOR = "nvim"
 ```
 
-Use ordinary non-secret values such as `EDITOR` and `PAGER`. Put `unset_env` before TOML tables so it stays top-level, and avoid setting and unsetting the same name in a layer. Reserved names include `PATH`, `HOME`, shell and loader controls, host identity, `PRYCE_*`, `T3_*`, proxy and terminal controls, and names with credential or endpoint markers such as `API_KEY`, `AUTH_TOKEN` or `BASE_URL`. An explicit `key_env` source cannot be set or unset in these tables. Inherited proxy settings, terminal settings and T3 transport variables pass through.
+Use ordinary non-secret values such as `EDITOR` and `PAGER`. Put `unset_env` before TOML tables so it stays top-level, and avoid setting and unsetting the same name in a layer. Reserved names include `PATH`, `HOME`, shell and loader controls, host identity, `PRYCE_*`, `T3_*`, proxy and terminal controls, and names with credential or endpoint markers such as `API_KEY`, `AUTH_TOKEN` or `BASE_URL`. An explicit `key_env` source cannot be set or unset in these tables. Terminal and T3 transport variables pass through. Manage proxy variables with the [proxy selector](#choose-a-proxy).
 
 **L5 · `.pryce.toml`** at the project root selects the smaller model on the same account.
 
@@ -223,13 +223,77 @@ Repeat at a second project root with its own model choice to use two projects wi
 
 ### Recover and republish
 
+- If the publication cannot be inspected, `show` checks only the semantics of the Profile source and any requested project. It reports `Config: valid` for verified source, `Config: invalid` with the source error, or `Config: unknown` when evidence is insufficient. An ownership error takes priority and skips project and credential inspection. The command includes the project ID and selection sources when available and reports `Applied`, `Pi` and the original publication error on stderr. It exits nonzero with empty stdout and skips credential reads, native auth and model files, proxy helpers and TCP probes. When publication inspection succeeds, some semantic errors can still return before the summary. Unified reporting is planned for M1.5.
 - Reapply an effective configuration change at the same fixed paths with `pryce apply pi-work`. Only the effective base plan changes its generation. Formatting edits, changes to source provenance and rotation of a usable credential at an unchanged reference leave the generation intact. Repeated identical apply leaves the publication untouched.
 - Before moving published paths, or after an interrupted publication, run `pryce clean pi-work` with the original owning config and data paths, then `pryce apply pi-work` with the intended paths. Completed Profile-wide cleanup unregisters its projects. Reapply each wanted project at its root. Clean preserves the owner record, native roots including model files, logins, preferences and history, tools and source configuration.
 - **Profile-wide cleanup blocked by an overlay** — If an overlay was replaced or cannot be verified, clean and its dry run report the absolute overlay path and exit nonzero. A real clean still removes other matching outputs and retains the project records needed to find that overlay again. Move the reported overlay aside safely and rerun the same `pryce clean pi-work` with the original config and data paths. Once cleanup succeeds, reapply the Profile and re-register projects as needed.
 - **Missing managed provider row** — Model-row errors from management commands or the launcher identify the absolute `models.json` path, provider ID and remedy. For a missing managed row, follow the named `clean` and `apply` steps with the owning config and data paths. Clean leaves the native model file untouched.
 - **Edited or unowned provider row** — Back up an edited managed row privately, then remove only the reported provider entry from `models.json`, preserving the rest of the file. Follow the missing-row recovery above and re-register any projects you need. To keep using the saved row in Pi, add it under a different unused provider ID. For an unowned row or a provider ID that conflicts by case, leave the existing row in place and use a new unused ID for the explicit account. Pryce refuses to adopt existing rows even when their contents match, including rows added after a binding was withdrawn. Repair malformed native JSON separately if reported.
 - If a different config directory already owns that Profile name in the selected data directory, use the owning config, a separate Profile name or a separate data directory. Ownership survives clean.
-- M1.3 is planned for proxy selection and `--install`. M1.4 is planned for native compatibility fields, assets and `--starter`. M1.5 is planned for snapshot `--restore`, bare Profile listing and JSON reports. [Roadmap](ROADMAP.md#v01--m1--daily-pi-use-on-linux-and-wsl2).
+- M1.4 is planned for native compatibility fields, assets and `--starter`. M1.5 is planned for snapshot `--restore`, bare Profile listing and JSON reports. [Roadmap](ROADMAP.md#v01--m1--daily-pi-use-on-linux-and-wsl2).
+
+## Install Pi with Pryce
+
+`pryce apply pi-work --install` requests a download only when the Profile can be applied, `[hosts.pi] executable` is unset and `<tools_dir>/pi/current` is absent. An existing usable Pi is reused. Put `node` and `npm` on the management process's `PATH`. Use a Node version supported by the upstream Pi package (Node.js 22.19+ for Pi 1.12.0). Pi's launcher also needs Node on its own `PATH`. [Pi prerequisites](https://github.com/earendil-works/pi/blob/v1.12.0/packages/coding-agent/docs/quickstart.md).
+
+For a fresh Profile using the default config directory, run the following. In the temporary walkthrough, use `demo_pryce` in place of `pryce` and skip `init` if already done. Configure a [global proxy](#choose-a-proxy) first if npm needs one.
+
+```sh
+pryce init pi-work --host pi --no-input
+node --version
+npm --version
+pryce apply pi-work --install --dry-run
+pryce apply pi-work --install
+pryce show pi-work
+```
+
+Use the absolute launcher path reported by `show` with `--version`. npm downloads `@earendil-works/pi-coding-agent` from `https://registry.npmjs.org/` with lifecycle scripts, audit and funding messages disabled. It uses a private temporary prefix, HOME, working directory, cache and separate empty user and global npm configs. It receives the L1–L2 proxy policy and the runtime `PATH`. Pryce checks that `bin/pi` is executable and belongs to that installation before publishing `current` and proceeding with Profile publication.
+
+For a fresh install, `<tools_dir>/pi` must stay outside `<data_dir>/roots`, `<data_dir>/compiled` and `<data_dir>/profiles`. This protects each tree root and every descendant, including project `overlay.json` slots, ownership records and launch specs. Preflight also checks for overlaps with the installation target and publication paths. With `bin_dir` set to `<tools_dir>/pi`, a launcher such as `pi-work` is a valid sibling of `current`. A launcher named `current` there conflicts with the install target. With `bin_dir` set to `tools_dir`, a launcher named `pi` conflicts with the tool directory.
+
+Preview and real apply share a preflight. An initial path conflict stops both before directory creation, npm, proxy probes or publication. Real apply reloads configuration and rechecks ownership, paths and state under the exclusive Profile lock. Under the tool lock it checks for a usable Pi again and verifies that `current` is free if installation is still needed.
+
+- **Invalid override** — Correct `[hosts.pi] executable`, or remove it to use the default tool path.
+- **Missing default tool** — With the override unset and `current` absent, preview with `pryce apply pi-work --install --dry-run` and then run `pryce apply pi-work --install`. This also repairs the tool for an already published Profile. `Profile is already current.` can follow a successful installation when the existing Profile outputs already match. Confirm `Pi: ready` with `pryce show pi-work` and run the reported launcher with `--version`.
+- **Incomplete `current` or dangling symlink** — Repair the existing entry to restore a usable `bin/pi`, or move `<tools_dir>/pi/current` aside to let the missing-tool steps install a fresh copy. Pryce refuses to take over an occupied `current`. `clean` preserves tools and native roots.
+- **Installation path conflict** — Adjust the reported `tools_dir` or `bin_dir`, then rerun the preview. When an existing publication must move to another path, follow the recovery steps above with the original owning configuration first.
+- **Install failed** — Check Node, npm and the global proxy, then retry `apply --install`. A failed installation publishes neither a broken `current` nor a new launcher. Clearer install and repair feedback is planned for M1.5.
+
+## Choose a proxy
+
+Define `[proxies.<name>]` only in L2 `config.local.toml` or L4 `profiles/pi-work.local.toml`. L4 replaces the entire same-named definition. Select `proxy` in the same L1–L4 selectors as `model`. L6 may select a defined name or `off` for a registered project. L5 cannot set a proxy. Installer policy comes only from L1–L2, including its proxy definitions. Pi's launch policy includes the Profile and matching project overlay.
+
+For example, add the following to L2. Substitute the HTTP proxy addresses reachable from your Linux or WSL2 system, and merge into any existing `[hosts.pi]` table. This sets the default for Pi launches and isolated installs.
+
+```toml
+[hosts.pi]
+proxy = "worknet"
+
+[proxies.worknet]
+candidates = ["http://127.0.0.1:7890", "http://127.0.0.1:7891"]
+no_proxy = "localhost,127.0.0.1,::1"
+```
+
+To use a direct connection for a specific project, get its ID with `pryce show pi-work --project .` and add this to its L6 `projects/<project-id>.toml`. Publish from that root with `pryce apply pi-work --project .`. Reapply after editing a proxy selection or definition.
+
+```toml
+[profiles.pi-work]
+proxy = "off"
+```
+
+| Selection | Effect |
+| --- | --- |
+| Omitted or `inherit` | Keep the caller's proxy variables. An isolated install copies only those proxy variables into its own environment. |
+| `off` | Remove upper- and lowercase `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` and `NODE_USE_ENV_PROXY`. |
+| Named proxy | Replace inherited proxy variables, apply only the configured `no_proxy`, and set `NODE_USE_ENV_PROXY=1` unless `node_use_env_proxy = false`. |
+
+To override the published choice for just one launch, use `PRYCE_PROXY=off pi-work --version` with the launcher on `PATH`, or substitute its absolute path. A defined name or `inherit` also works. Pryce consumes the variable at launch. It has no effect on `show`, apply or npm installation.
+
+Candidates are tried in listed order. Use `http://host:port` for Pi and npm, with brackets for IPv6. SOCKS5 entries can be TCP-probed and reported as unsupported by these consumers. Named URLs require a port and exclude credentials, paths, queries and fragments. If candidates are unavailable, the default `on_down = "fail"` stops launch or installation. Set `on_down = "direct"` only when direct access is acceptable after all configured endpoints prove unreachable within budget. It clears the same variables as `off`. Invalid configuration, helper failure and unsupported protocol do not authorize direct access.
+
+A definition can also set `resolve_cmd` to a trusted absolute executable path, or an array starting with that path followed by literal arguments. The helper runs only during an actual launch or install after static candidates fail to yield a usable endpoint. It receives no inherited environment or stdin, and must exit successfully and print one valid endpoint on one line. Its stderr is discarded and its output stays out of Pi's protocol streams. Keep credentials out of the helper arguments and endpoint. Limits are 100 ms per TCP probe including DNS for static and helper-provided endpoints, 500 ms for the helper and one second for resolution overall. Exhausting the total budget returns an error and blocks direct fallback during launch or installation.
+
+`show` can report static TCP reachability and probe time. It marks an untried helper as pending only when the total budget has time left. An exhausted total budget is an error. A reachable port alone cannot verify proxy forwarding, authentication or model traffic. `apply --dry-run` validates without writes, probes, helpers or npm. Plain `apply` publishes the plan without probing. For T3, the proxy and credential environment depends on the [provider process](T3_CODE.md#network-and-process-environment).
 
 ### Assign roles in M2
 
