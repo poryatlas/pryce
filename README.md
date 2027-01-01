@@ -28,7 +28,7 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.5 development candidate** — Linux and WSL2 Pi Profiles gain read-only listing, diagnostics, JSON reports and single-Profile recovery. The candidate passed 216 local offline tests, 14 separate fault-injection checks and isolated WSL2 x86_64 runs with Pi and T3 Code. Remote CI was outside this verification. [M1.5 verification record](docs/ROADMAP.md#m15--diagnose-recover-and-release).
+> **M1.5 development candidate** — Linux and WSL2 Pi Profiles gain read-only listing, diagnostics, JSON reports and single-Profile recovery. The candidate passed 216 local offline tests, 14 separate fault-injection checks, and isolated WSL2 x86_64 runs covering Pi, T3 Code, live npm installation, HTTPS CONNECT proxying, PATH shadowing and a live OpenAI cloud smoke test. Native Linux, ARM64 execution and remote CI are tracked separately. [M1.5 verification record](docs/ROADMAP.md#m15--diagnose-recover-and-release).
 >
 > M1.4 WSL2 x86_64 checks covered the binary-only Starter, project assets and native MCP through Pi RPC, and a separate T3 Code loopback RPC session. A two-round synthetic settings audit exercised the read-only guidance. [M1.4 verification record](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings).
 >
