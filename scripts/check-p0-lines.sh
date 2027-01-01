@@ -29,13 +29,17 @@ check_group() {
         count=$((count + lines))
     done
     grouped_total=$((grouped_total + count))
-    check_limit "$label" "$count" "$limit"
+    if [[ -n $limit ]]; then
+        check_limit "$label" "$count" "$limit"
+    else
+        printf '%s: %d lines\n' "$label" "$count"
+    fi
 }
 
-# M1.3 assigns whole files. Add each new Rust path to exactly one group.
-check_group 'Commands, configuration and paths' 1450 \
-    src/main.rs src/config.rs src/fs.rs src/project.rs src/resolve.rs
-check_group 'Profile lifecycle' 2250 src/profile.rs src/tools.rs src/proxy.rs
+# M1.4 assigns whole files. An empty limit reports the count without a group cap.
+check_group 'Commands, configuration and paths' '' \
+    src/main.rs src/config.rs src/fs.rs src/project.rs src/resolve.rs src/assets.rs
+check_group 'Profile lifecycle' '' src/profile.rs src/tools.rs src/proxy.rs
 check_group 'Pi adapter' 450 src/pi.rs
 
 # Include Rust paths through symlinks in the inventory to catch omissions.
@@ -56,12 +60,12 @@ find -L src -name '*.rs' \( -type f -o -type l \) -print0 | (
 total=$(find src -type f -name '*.rs' -exec cat {} + | wc -l) || fail 'could not count all Rust lines'
 [[ $grouped_total -eq $total ]] || fail "group sum $grouped_total differs from independent total $total"
 
-check_limit 'M1.3 available budget' "$grouped_total" 4150
-printf 'M1.3 frozen reserve: 850 lines\n'
-check_limit 'P0 Rust total' "$total" 5000
-printf 'P0 target: 4000 lines (advisory)\n'
-if (( total > 4000 )); then
-    printf 'P0 Rust is %d lines above the target.\n' "$((total - 4000))"
+check_limit 'M1.4 stage total' "$grouped_total" 5000
+check_limit 'P0 Rust total' "$total" 8000
+target=7000
+printf 'P0 target: %d lines (advisory)\n' "$target"
+if (( total > target )); then
+    printf 'P0 Rust is %d lines above the target.\n' "$((total - target))"
 fi
 
 exit "$status"

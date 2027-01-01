@@ -2,6 +2,7 @@ use std::process::{Command, Output};
 
 fn pryce(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pryce"))
+        .env_clear()
         .args(args)
         .output()
         .expect("run pryce")
@@ -67,6 +68,7 @@ mod linux {
             "apply <profile> [--dry-run]",
             "clean <profile> [--dry-run]",
             "--no-input",
+            "--starter",
             "--config-dir <path>",
             "<tools_dir>/pi/current/bin/pi",
             "Run clean before",

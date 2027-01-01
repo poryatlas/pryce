@@ -33,9 +33,11 @@ Expected result: `检查通过，README.md ↔ README.zh-CN.md，已核对七份
 | Artwork, icons, or banner updates | Verify `viewBox="0 0 256 256"`, `<title>Pryce · ...</title>`, zero scripts/external refs in SVGs, exact `2172 × 724` (3:1) PNGs, and inspect light/dark themes at 52/24/16 px | All emblems and banners pass Pory Atlas invariants and match [docs/ART.md](docs/ART.md) and [docs/credits.md](docs/credits.md) |
 | Rust P0 core and host adapters | Run the line budget and Cargo checks above | Offline tests pass. Report live host smoke tests separately. |
 
-The [line budget check](scripts/check-p0-lines.sh) runs locally and in [Linux CI](.github/workflows/ci.yml). It counts physical lines in every Rust file under `src/`, including untracked files, platform-specific modules, comments and blank lines. Assign each new Rust file to exactly one group in the script.
+The [line budget check](scripts/check-p0-lines.sh) runs locally and in [Linux CI](.github/workflows/ci.yml). It counts physical lines in every Rust file under `src/`, including untracked files, platform-specific modules, comments and blank lines. Assign each Rust file to exactly one group in the script. The check requires every listed file and compares the group sum with an independent count of all Rust lines under `src/`.
 
-The temporary M1.3 limits are 1,450 lines for commands, configuration and paths, 2,250 for the Profile lifecycle and 450 for the Pi adapter. M1.3 can use up to 4,150 lines and the remaining 850 are frozen. The P0 total has a 5,000-line hard ceiling and a 4,000-line advisory target. Keep tests in `tests/`. When optional observation lands, isolate it from the P0 count and test both feature configurations.
+M1.4 has a 5,000-line stage ceiling. The full P0 budget has a 7,000-line advisory target and an 8,000-line hard ceiling. The check reports actual counts for commands, configuration and paths (including asset selection in `src/assets.rs`) and for the Profile lifecycle (including publication, tools and proxies). The Pi adapter has a 450-line limit. When OMP and DSH are added, each has a 550-line limit.
+
+Keep tests in `tests/`. Keep production logic in counted Rust files and use standard Rust formatting. When optional P1 observation lands, give it a separate budget and test both feature configurations.
 
 For a new commercial agent or surrounding tool, use the [Playbook template](docs/SKILLS.md#playbook-template) and its [acceptance checks](docs/SKILLS.md#acceptance-for-each-playbook). Add one tool-specific Markdown file under `library/playbooks/`. Keep shared behavior in [env-audit](library/skills/env-audit/SKILL.md) and [configure-env](library/skills/configure-env/SKILL.md).
 
@@ -44,6 +46,6 @@ Use synthetic settings to check that guidance groups common fixes and leaves exc
 ## Submit a change
 
 1. Create a short-lived topic branch from `main` (e.g., `docs/<topic>`, `feat/<topic>`, `fix/<topic>`) or use an isolated `git worktree`. Keep commits atomic and follow [Conventional Commits](https://www.conventionalcommits.org/) (`<type>(<scope>): <summary>`).
-2. Keep changes aligned with [docs/DESIGN.md](docs/DESIGN.md) — especially the 4-command P0 CLI surface, open-source-only Rust adapters (`pi`, `omp`, `dsh`), and the 5,000 LOC P0 ceiling. Update tests and both `README.md` and `README.zh-CN.md` whenever user-facing behavior or status changes.
+2. Keep changes aligned with [docs/DESIGN.md](docs/DESIGN.md) and the budgets above. Preserve the four-command P0 CLI surface and limit Rust host adapters to `pi`, `omp` and `dsh`. Update tests and both `README.md` and `README.zh-CN.md` whenever user-facing behavior or status changes.
 3. Review `git diff --check` and `git status --short`. Never commit `scratch/`, local configs (`*.local.toml`, `*.local.md`), `secrets.toml`, host runtime state (`auth.json`, `sessions/`), machine-local absolute paths, or temporary screenshots.
 4. In the pull request, explain what changed and why, list reproducible verification commands and actual results (separating offline checks, live host tests, and CI), and call out anything left untested and why.

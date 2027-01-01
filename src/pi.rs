@@ -1,7 +1,8 @@
 use crate::{
     Result,
+    assets::{self, Selection},
     fs::{self, Dir, FILE_LIMIT, Identity},
-    resolve::{Accounts, Mode, Plan},
+    resolve::{self, Mode, Model, Plan},
 };
 use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
@@ -10,18 +11,12 @@ use std::{
     env,
     ffi::OsString,
     fmt::Write,
-    io::Read,
-    os::unix::fs::MetadataExt,
     path::Path,
     process::Command,
 };
 
 const INTERNAL_KEY: &str = "PRYCE_PI_KEY_";
 const MODELS: &str = "models.json";
-
-unsafe extern "C" {
-    fn geteuid() -> u32;
-}
 
 // Pi 1.12.0 catalog, native login and endpoint-specific provider IDs.
 pub fn builtin(provider: &str) -> bool {
@@ -44,63 +39,6 @@ fn key_name(provider: &str) -> String {
         write!(name, "{byte:02X}").unwrap();
     }
     name
-}
-
-fn secrets(config: &Path) -> Result<BTreeMap<String, String>> {
-    let invalid =
-        "invalid secrets.toml. Use a regular user-owned 0600 file with top-level string entries.";
-    let Some(dir) = Dir::open(config, false).map_err(|_| invalid)? else {
-        return Ok(BTreeMap::new());
-    };
-    let Some(file) = fs::open_regular(&dir.entry("secrets.toml")).map_err(|_| invalid)? else {
-        return Ok(BTreeMap::new());
-    };
-    let metadata = file.metadata().map_err(|_| invalid)?;
-    // geteuid reads process metadata without taking any arguments.
-    if !metadata.is_file()
-        || metadata.uid() != unsafe { geteuid() }
-        || metadata.mode() & 0o7777 != 0o600
-    {
-        return Err(invalid.into());
-    }
-    let mut contents = String::new();
-    file.take(FILE_LIMIT + 1)
-        .read_to_string(&mut contents)
-        .map_err(|_| invalid)?;
-    if contents.len() as u64 > FILE_LIMIT {
-        return Err(invalid.into());
-    }
-    toml::from_str(&contents).map_err(|_| invalid.into())
-}
-
-pub fn keys<'a>(
-    config: &Path,
-    accounts: &'a Accounts,
-    included: impl Fn(&str) -> bool,
-) -> Result<BTreeMap<&'a str, String>> {
-    let accounts = accounts.iter().filter(|(name, _)| included(name));
-    let secrets = if accounts
-        .clone()
-        .any(|(_, account)| account.mode == Mode::Secret)
-    {
-        secrets(config)?
-    } else {
-        BTreeMap::new()
-    };
-    Ok(accounts
-        .filter_map(|(name, account)| {
-            let value = match account.mode {
-                Mode::Native => None,
-                Mode::Env => account.key_env.as_ref().and_then(|key| env::var(key).ok()),
-                Mode::Secret => account
-                    .secret
-                    .as_ref()
-                    .and_then(|key| secrets.get(key).cloned()),
-            }?;
-            (!value.trim().is_empty() && !value.chars().any(char::is_control))
-                .then_some((name.as_str(), value))
-        })
-        .collect())
 }
 
 fn json_file<T: for<'de> serde::Deserialize<'de> + Default>(
@@ -140,6 +78,32 @@ pub fn check_auth(root: &Path, plan: &Plan) -> Result<()> {
     Ok(())
 }
 
+impl Model {
+    pub fn valid_thinking_map(&self) -> bool {
+        const LEVELS: [&str; 5] = ["minimal", "low", "medium", "high", "xhigh"];
+        self.thinking_level_map.as_ref().is_none_or(|map| {
+            self.reasoning == Some(true)
+                && map.iter().all(|(level, effort)| {
+                    let effort = effort.as_str();
+                    LEVELS.contains(&level.as_str())
+                        && (LEVELS.contains(&effort) || matches!(effort, "none" | "max"))
+                })
+        })
+    }
+
+    fn pi_row(&self) -> Value {
+        let mut row = serde_json::to_value(self).expect("Pi model serializes to JSON");
+        let fields = row.as_object_mut().expect("generated Pi model row");
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "id" | "reasoning" | "thinkingLevelMap" | "compat"
+            )
+        });
+        row
+    }
+}
+
 fn rows(plan: &Plan) -> Result<Map<String, Value>> {
     let mut rows = Map::new();
     for (_, model) in &plan.models {
@@ -157,7 +121,7 @@ fn rows(plan: &Plan) -> Result<Map<String, Value>> {
                 })
             });
             let models = row["models"].as_array_mut().expect("generated model list");
-            let item = json!({ "id": model.id });
+            let item = model.pi_row();
             if !models.contains(&item) {
                 models.push(item);
             }
@@ -375,15 +339,6 @@ pub fn discard_stage(
     Ok(())
 }
 
-pub fn sync(root: &Path, before: &Plan, after: &Plan, write: bool) -> Result<()> {
-    if let Some(change) = model_change(root, before, after, false)?
-        && write
-    {
-        change.publish(&fs::token(), |_| Ok(()))?;
-    }
-    Ok(())
-}
-
 pub fn prepare(
     cmd: &mut Command,
     args: &[OsString],
@@ -412,9 +367,9 @@ pub fn prepare(
             ));
         }
     }
-    sync(root, plan, plan, false)?;
+    model_change(root, plan, plan, false)?;
     let included = |name: &str| plan.models.iter().any(|(_, model)| model.account == name);
-    let keys = keys(config, &plan.accounts, included)?;
+    let keys = resolve::keys(config, &plan.accounts, included)?;
     for (key, value) in &plan.env {
         if let Some(value) = value {
             cmd.env(key, value);
@@ -441,6 +396,33 @@ pub fn prepare(
     if let Some(alias) = selection {
         let (model, account) = plan.route(alias)?;
         cmd.args(["--provider", &account.provider, "--model", &model.id]);
+    }
+    Ok(())
+}
+
+pub fn asset_args(
+    cmd: &mut Command,
+    dir: &Path,
+    base: &Selection,
+    overlay: Option<&Selection>,
+) -> Result<()> {
+    for (kind, disable, flag) in [
+        ("skills", Some("--no-skills"), "--skill"),
+        (
+            "prompts",
+            Some("--no-prompt-templates"),
+            "--prompt-template",
+        ),
+        ("rules", None, "--append-system-prompt"),
+    ] {
+        if let Some(ids) = overlay.and_then(|o| o.get(kind)).or_else(|| base.get(kind)) {
+            if let Some(disable) = disable {
+                cmd.arg(disable);
+            }
+            for id in ids {
+                cmd.arg(flag).arg(dir.join(assets::relative(kind, id)?));
+            }
+        }
     }
     Ok(())
 }

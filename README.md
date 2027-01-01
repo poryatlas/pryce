@@ -28,7 +28,9 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.3 development build** — Pi Profiles add proxy selection and opt-in Pi installation. WSL2 x86_64 checks covered installation from the official npm registry through a configured proxy, a synthetic Pi model request through a named loopback HTTP proxy, concurrent direct Pi RPC and a separate T3 Code loopback RPC run. Native Linux, ARM64 execution, remote CI, external cloud model traffic and HTTPS CONNECT for Pi model traffic remain unverified for this candidate. [M1.3 verification record](docs/ROADMAP.md#m13--handle-network-setup-and-installation).
+> **M1.4 development build** — Pi Profiles on Linux and WSL2 add an offline Starter, passive assets and limited per-model compatibility. WSL2 x86_64 checks exercised Starter from the standalone Pryce binary, project assets and native MCP through Pi RPC, and a separate T3 Code loopback RPC session. A two-round synthetic settings audit checked the read-only guidance. [M1.4 verification record](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings).
+>
+> M1.3 WSL2 x86_64 checks covered installation from the official npm registry through a configured proxy, a synthetic Pi model request through a named loopback HTTP proxy, concurrent direct Pi RPC and a separate T3 Code loopback RPC run. Native Linux, ARM64 execution, remote CI, external cloud model traffic and HTTPS CONNECT for Pi model traffic were outside the verified M1.3 results. [M1.3 verification record](docs/ROADMAP.md#m13--handle-network-setup-and-installation).
 >
 > In M1.2 on WSL2 x86_64, two projects made parallel direct Pi RPC requests with different initial models. A separate T3 Code run discovered the managed model and received the expected streaming reply in a fresh Pi RPC session. Both runs used loopback endpoints and synthetic credentials. [M1.2 verification record](docs/ROADMAP.md#m12--isolate-accounts-and-concurrent-projects).
 
@@ -70,20 +72,31 @@ For a fresh install, keep `<tools_dir>/pi` outside the `roots`, `compiled` and `
 
 By default, Pi inherits proxy settings from its caller. Use `off` to clear them or configure a named HTTP proxy. A local project can select a defined proxy or `off`. `PRYCE_PROXY=off pi-work --version` overrides the choice for one launch when the launcher is on `PATH`. npm uses the global proxy policy. Exhausting the one-second proxy resolution budget returns an error and prevents direct fallback for launch or installation. `show` can check static TCP reachability, and dry runs skip all probes and installation. TCP reachability alone cannot verify provider traffic. [Proxy example](docs/CONFIG.md#choose-a-proxy).
 
+## Add Starter assets
+
+```sh
+pryce init pi-work --host pi --no-input --starter
+pryce apply pi-work --dry-run
+pryce apply pi-work
+```
+
+Configure a usable Pi before applying. Starter copies two Skills and the T3 Code Playbook from the binary and selects them only when it creates `config.toml`. Rerunning fills in missing files and keeps edits and selections. With an existing config, merge the suggested `[common]` entries yourself. Setting up Starter assets requires neither a source checkout nor a download. Projects may choose a subset of the Profile's enabled Skills, Prompts and Rules. Pi manages its own MCP servers and project trust. [Starter setup and asset selection](docs/CONFIG.md#start-with-the-offline-starter).
+
 ## Check T3 Code provider settings
 
-Use the [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) with the same two Skills planned for Codex CLI and AGY. [`env-audit`](library/skills/env-audit/SKILL.md) compares launcher paths, shared variables and proxy settings across selected instances. [`configure-env`](library/skills/configure-env/SKILL.md) groups common fixes and lists individual exceptions. Edit the settings in T3 Code and ask for a recheck. Neither Skill writes T3 settings or restarts services.
+Use the published Starter Skills or supply the [T3 Code Playbook](library/playbooks/orchestrators/t3-code.md) and the two Markdown Skills directly. [`env-audit`](library/skills/env-audit/SKILL.md) compares launcher paths, shared variables and proxy settings across selected instances. [`configure-env`](library/skills/configure-env/SKILL.md) groups common fixes and lists individual exceptions. Edit the settings in T3 Code and ask for a recheck. Both Skills are for read-only checks and manual guidance. [Two-round synthetic check](docs/T3_CODE.md#one-check-across-multiple-instances).
 
 For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The launcher reads published settings without shell initialization. Node, inherited proxy variables and any explicit credential source variable must be available to the provider process when needed. Pryce leaves T3 settings under your control. [Launcher setup and multi-provider audit](docs/T3_CODE.md).
 
 ## Clean and recover
 
-- Reapply config changes at the same paths with `apply`. Before moving published paths, after an interrupted publication, or to repair a missing managed Pi provider row, run Profile-wide `clean` with the original configuration, then apply again. Native roots and ownership survive clean. [Recovery steps](docs/CONFIG.md#recover-and-republish).
+- Reapply config or selected asset changes at the same paths with `apply`. Before moving published paths, after an interrupted publication, or to repair a missing managed Pi provider row, run Profile-wide `clean` with the original configuration, then apply again. Native roots, source assets and ownership survive clean. [Recovery steps](docs/CONFIG.md#recover-and-republish).
 - For a missing or stale project overlay, use the apply command printed by the launcher. `clean --project .` unregisters only the exact root and preserves a conflicting overlay and its registration. Profile-wide clean removes other matching outputs and keeps the conflict on record. Move the reported overlay aside and rerun the same clean before republishing. [Project recovery](docs/CONFIG.md#check-what-will-actually-run).
+- If `apply` reports that the new Profile is active but expired asset cleanup failed, move the reported conflicting entry aside and retry the same `apply`. `show` reports pending cleanup. The retry keeps the current publication when inputs are unchanged. [Asset capacity and cleanup](docs/CONFIG.md#asset-capacity-and-cleanup).
 
 ## Planned scope
 
-Assets and starter options are planned for M1.4. M1.5 covers unified `show` diagnostics, installation feedback, JSON output, bare listing and snapshot restore. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands. M1.3 uses 4,059 production Rust lines within its temporary 4,150-line allowance. P0 has a 4,000-line target and a 5,000-line hard ceiling. Optional observation is a later milestone. [Production budget](docs/DESIGN.md#production-budget).
+M1.5 covers unified `show` diagnostics, installation feedback, JSON output, bare listing and snapshot restore. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands. P0 has a 7,000-line production Rust target and an 8,000-line hard ceiling. M1.4 measures 4,878 lines against its 5,000-line stage ceiling. Optional observation is a later milestone with its own budget. [Production budget](docs/DESIGN.md#production-budget).
 
 ## Documents
 

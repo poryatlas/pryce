@@ -1,5 +1,5 @@
 use crate::{
-    Result,
+    Result, assets,
     fs::{self, Dir},
     proxy::Proxies,
     resolve::{Accounts, Catalog, Environment, ModelList, Settings},
@@ -28,6 +28,7 @@ pub struct Command {
     pub project: Option<PathBuf>,
     pub dry_run: bool,
     pub install: bool,
+    pub starter: bool,
 }
 
 impl Command {
@@ -46,6 +47,7 @@ impl Command {
         };
         let (mut name, mut host, mut no_input, mut dry_run, mut install) =
             (None, false, false, false, false);
+        let mut starter = false;
         while let Some(arg) = args.next() {
             match arg.to_str()? {
                 "--config-dir" if config.is_none() => config = Some(config_arg(args.next()?)?),
@@ -56,6 +58,7 @@ impl Command {
                     dry_run = true
                 }
                 "--no-input" if action == Action::Init && !no_input => no_input = true,
+                "--starter" if action == Action::Init && !starter => starter = true,
                 "--install" if action == Action::Apply && !install => install = true,
                 "--host" if action == Action::Init && !host => {
                     if args.next()? != "pi" {
@@ -79,6 +82,7 @@ impl Command {
             project,
             dry_run,
             install,
+            starter,
         })
     }
 }
@@ -122,6 +126,9 @@ pub struct Pi {
     executable: Option<PathBuf>,
     pub model: Option<String>,
     pub models: Option<ModelList>,
+    pub skills: Option<ModelList>,
+    pub prompts: Option<ModelList>,
+    pub rules: Option<ModelList>,
     pub proxy: Option<String>,
 }
 
@@ -314,13 +321,22 @@ pub fn paths(config: &Path, local: &Local) -> Result<Paths> {
     })
 }
 
-pub fn init(config: &Path, name: &str) -> Result<()> {
+pub fn init(config: &Path, name: &str, starter: bool) -> Result<()> {
+    const SELECTION: &str = "[common]\nskills = [\"env-audit\", \"configure-env\"]\nplaybooks = [\"orchestrators/t3-code\"]\n";
+    let shared = if starter {
+        SELECTION
+    } else {
+        "# Pryce shared configuration.\n"
+    };
     let init = || {
         let dir = Dir::open(config, true)?.expect("created config directory");
         let profiles =
             Dir::open(&config.join("profiles"), true)?.expect("created profiles directory");
+        if starter {
+            assets::starter(config)?;
+        }
         for (parent, name, contents) in [
-            (&dir, "config.toml", "# Pryce shared configuration.\n"),
+            (&dir, "config.toml", shared),
             (
                 &dir,
                 "config.local.toml",
@@ -335,7 +351,13 @@ pub fn init(config: &Path, name: &str) -> Result<()> {
         ] {
             match fs::write_new(&parent.entry(name), contents.as_bytes()) {
                 Ok(()) => parent.sync()?,
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                    if starter && name == "config.toml" {
+                        println!(
+                            "To enable the Starter, merge these selections into config.toml.\n{SELECTION}"
+                        );
+                    }
+                }
                 Err(e) => return Err(e),
             }
         }

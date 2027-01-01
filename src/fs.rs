@@ -75,6 +75,13 @@ pub struct Identity {
     inode: u64,
 }
 
+impl Identity {
+    pub const MAX: Self = Self {
+        device: u64::MAX,
+        inode: u64::MAX,
+    };
+}
+
 impl From<&Metadata> for Identity {
     fn from(metadata: &Metadata) -> Self {
         Self {
@@ -158,14 +165,31 @@ pub fn mkdir(path: &Path) -> io::Result<()> {
     DirBuilder::new().mode(0o700).create(path)
 }
 
-pub fn open_regular(path: &Path) -> io::Result<Option<File>> {
+pub enum RegularFile {
+    Missing,
+    TooLarge,
+    Opened(File),
+}
+
+pub fn open_regular_bounded(path: &Path) -> io::Result<RegularFile> {
     let Some(metadata) = optional(fs::symlink_metadata(path))? else {
-        return Ok(None);
+        return Ok(RegularFile::Missing);
     };
-    if !metadata.is_file() || metadata.len() > FILE_LIMIT {
+    if !metadata.is_file() {
         return Err(changed());
     }
-    open_checked(path, &metadata).map(Some)
+    if metadata.len() > FILE_LIMIT {
+        return Ok(RegularFile::TooLarge);
+    }
+    open_checked(path, &metadata).map(RegularFile::Opened)
+}
+
+pub fn open_regular(path: &Path) -> io::Result<Option<File>> {
+    match open_regular_bounded(path)? {
+        RegularFile::Missing => Ok(None),
+        RegularFile::TooLarge => Err(changed()),
+        RegularFile::Opened(file) => Ok(Some(file)),
+    }
 }
 
 pub fn file_identity(path: &Path) -> io::Result<Option<Identity>> {
@@ -183,15 +207,23 @@ pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let Some(file) = open_regular(path)? else {
         return Ok(None);
     };
+    read_bounded(file).map(Some)
+}
+
+fn read_bounded(file: File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(FILE_LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > FILE_LIMIT {
         return Err(changed());
     }
-    Ok(Some(bytes))
+    Ok(bytes)
 }
 
 pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_file(path, bytes).map(|_| ())
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> io::Result<Identity> {
     if bytes.len() as u64 > FILE_LIMIT {
         return Err(io::Error::other("managed file exceeds the size limit"));
     }
@@ -200,11 +232,14 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .create_new(true)
         .mode(0o600)
         .open(path)?;
+    let id = Identity::from(&file.metadata()?);
     if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        let _ = fs::remove_file(path);
+        if fs::symlink_metadata(path).is_ok_and(|metadata| Identity::from(&metadata) == id) {
+            let _ = fs::remove_file(path);
+        }
         return Err(e);
     }
-    Ok(())
+    Ok(id)
 }
 
 pub fn token() -> String {
@@ -283,7 +318,7 @@ pub enum Contents<'a> {
 impl Contents<'_> {
     pub fn create(&self, path: &Path) -> io::Result<Identity> {
         match self {
-            Self::File(bytes) => write_new(path, bytes)?,
+            Self::File(bytes) => return write_file(path, bytes),
             Self::Link(target) => symlink(target, path)?,
             Self::Directory => mkdir(path)?,
         }
@@ -292,7 +327,13 @@ impl Contents<'_> {
 
     pub fn matches(&self, path: &Path, metadata: &Metadata) -> io::Result<bool> {
         match self {
-            Self::File(bytes) if metadata.is_file() => Ok(read(path)?.as_deref() == Some(*bytes)),
+            Self::File(bytes) if metadata.is_file() => {
+                if metadata.len() != bytes.len() as u64 {
+                    return Ok(false);
+                }
+                Ok(read_bounded(open_checked(path, metadata)?)? == *bytes
+                    && Identity::from(&fs::symlink_metadata(path)?) == Identity::from(metadata))
+            }
             Self::Link(target) if metadata.is_symlink() => Ok(fs::read_link(path)? == *target),
             Self::Directory => Ok(metadata.is_dir()),
             _ => Ok(false),

@@ -1,5 +1,9 @@
 use crate::{
-    Result, config, pi,
+    Result,
+    assets::Selection,
+    config,
+    fs::{self, Dir, FILE_LIMIT},
+    pi,
     project::Overlay,
     proxy::{self, Proxies},
     valid_name,
@@ -7,19 +11,54 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    env,
     fmt::Write,
+    io::Read,
+    os::unix::fs::MetadataExt,
     path::Path,
 };
+
+unsafe extern "C" {
+    fn geteuid() -> u32;
+}
 
 pub type Catalog = BTreeMap<String, Model>;
 pub type Accounts = BTreeMap<String, Account>;
 pub type Environment = BTreeMap<String, String>;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Model {
     pub id: String,
     pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level_map: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compat: Option<Compat>,
+}
+
+impl Model {
+    fn customized(&self) -> bool {
+        self.reasoning.is_some() || self.thinking_level_map.is_some() || self.compat.is_some()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Compat {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    supports_store: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens_field: Option<MaxTokensField>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum MaxTokensField {
+    MaxTokens,
+    MaxCompletionTokens,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -59,6 +98,8 @@ pub struct Plan {
     pub proxies: Proxies,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Selection::is_empty")]
+    pub assets: Selection,
 }
 
 impl Plan {
@@ -79,6 +120,10 @@ pub struct Settings {
     model: Option<String>,
     models: Option<ModelList>,
     proxy: Option<String>,
+    skills: Option<ModelList>,
+    prompts: Option<ModelList>,
+    rules: Option<ModelList>,
+    playbooks: Option<ModelList>,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +136,87 @@ pub enum ModelList {
         #[serde(default)]
         remove: Vec<String>,
     },
+}
+
+impl ModelList {
+    fn apply(
+        self,
+        items: &mut Vec<String>,
+        sources: &mut Vec<String>,
+        field: &str,
+        source: &str,
+        known: impl Fn(&str) -> bool,
+    ) -> Result<()> {
+        match self {
+            Self::Replace(list) if list.iter().all(|id| known(id)) => {
+                if list.iter().collect::<BTreeSet<_>>().len() != list.len() {
+                    return Err(format!(
+                        "duplicate {field} entry in {source}. List each ID once."
+                    ));
+                }
+                *items = list;
+                sources.clear();
+            }
+            Self::Edit { add, remove } if add.iter().chain(&remove).all(|id| known(id)) => {
+                if add.iter().any(|id| remove.contains(id)) {
+                    return Err(format!(
+                        "{field} add/remove overlap in {source}. Use each ID in one operation."
+                    ));
+                }
+                items.retain(|id| !remove.contains(id));
+                for id in add {
+                    if !items.contains(&id) {
+                        items.push(id);
+                    }
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "invalid or unavailable {field} entry in {source}. Use permitted IDs."
+                ));
+            }
+        }
+        sources.push(source.into());
+        Ok(())
+    }
+}
+
+type AssetSources = BTreeMap<&'static str, Vec<String>>;
+
+fn select_assets(
+    selected: &mut Selection,
+    sources: &mut AssetSources,
+    lists: impl IntoIterator<Item = (&'static str, Option<ModelList>)>,
+    source: &str,
+    base: Option<&Selection>,
+) -> Result<()> {
+    for (kind, list) in lists {
+        let Some(list) = list else { continue };
+        let inherited = base.and_then(|assets| assets.get(kind));
+        if base.is_some() && inherited.is_none() {
+            return Err(format!(
+                "{source} selects {kind} without an explicit Profile selection. Set {kind} in the Profile layers first."
+            ));
+        }
+        let items = selected
+            .entry(kind.into())
+            .or_insert_with(|| inherited.cloned().unwrap_or_default());
+        let known = |id: &str| match inherited {
+            Some(ids) => ids.iter().any(|allowed| allowed == id),
+            None if kind == "playbooks" => id
+                .split_once('/')
+                .is_some_and(|(category, name)| valid_name(category) && valid_name(name)),
+            None => valid_name(id),
+        };
+        list.apply(items, sources.entry(kind).or_default(), kind, source, known)?;
+    }
+    Ok(())
+}
+
+fn report_assets(report: &mut String, prefix: &str, sources: AssetSources) {
+    for (kind, sources) in sources {
+        writeln!(report, "{prefix}{kind} sources: {}", sources.join(", ")).unwrap();
+    }
 }
 
 fn env_name(name: &str) -> bool {
@@ -237,6 +363,11 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
                     "invalid model definition in {source}. Use a model ID and a named account."
                 ));
             }
+            if !model.valid_thinking_map() {
+                return Err(format!(
+                    "invalid thinkingLevelMap in {source}. Set reasoning = true and use supported thinking levels."
+                ));
+            }
             catalog.insert(alias, (model, source));
         }
     }
@@ -309,6 +440,7 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
     let mut default = None;
     let mut enabled = None::<Vec<String>>;
     let mut list_sources = Vec::new();
+    let mut asset_sources = AssetSources::new();
     let mut proxy_source = None;
     for (source, settings) in [
         ("L1 common", global.common),
@@ -320,17 +452,38 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
                 model: local.hosts.pi.model,
                 models: local.hosts.pi.models,
                 proxy: local.hosts.pi.proxy,
+                skills: local.hosts.pi.skills,
+                prompts: local.hosts.pi.prompts,
+                rules: local.hosts.pi.rules,
+                playbooks: None,
             },
         ),
         ("L3 settings", profile.settings),
         ("L4 settings", private.settings),
     ] {
+        if settings.playbooks.is_some() && !matches!(source, "L1 common" | "L2 common") {
+            return Err(format!(
+                "playbooks are unsupported in {source}. Select them in global [common]."
+            ));
+        }
+        select_assets(
+            &mut plan.assets,
+            &mut asset_sources,
+            [
+                ("skills", settings.skills),
+                ("prompts", settings.prompts),
+                ("rules", settings.rules),
+                ("playbooks", settings.playbooks),
+            ],
+            source,
+            None,
+        )?;
         if let Some(choice) = settings.proxy {
             check_proxy_choice(&plan.proxies, &choice, source, true)?;
             plan.proxy = Some(choice);
             proxy_source = Some(source);
         }
-        let known = |alias: &String| catalog.contains_key(alias);
+        let known = |alias: &str| catalog.contains_key(alias);
         if let Some(alias) = settings.model {
             if !known(&alias) {
                 return Err(format!(
@@ -340,43 +493,15 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
             default = Some((alias, source));
         }
         if let Some(list) = settings.models {
-            match list {
-                ModelList::Replace(models) if models.iter().all(known) => {
-                    if models.iter().collect::<BTreeSet<_>>().len() != models.len() {
-                        return Err(format!(
-                            "duplicate model alias in {source}. List each alias once."
-                        ));
-                    }
-                    enabled = Some(models);
-                    list_sources.clear();
-                }
-                ModelList::Edit { add, remove } if add.iter().chain(&remove).all(known) => {
-                    if add.iter().any(|alias| remove.contains(alias)) {
-                        return Err(format!(
-                            "model add/remove overlap in {source}. Use each alias in one operation."
-                        ));
-                    }
-                    let models = enabled
-                        .get_or_insert_with(|| default.iter().map(|(m, _)| m.clone()).collect());
-                    models.retain(|alias| !remove.contains(alias));
-                    for alias in add {
-                        if !models.contains(&alias) {
-                            models.push(alias);
-                        }
-                    }
-                }
-                _ => {
-                    return Err(format!(
-                        "unknown enabled model in {source}. Use defined aliases."
-                    ));
-                }
-            }
-            list_sources.push(source);
+            let items =
+                enabled.get_or_insert_with(|| default.iter().map(|(m, _)| m.clone()).collect());
+            list.apply(items, &mut list_sources, "enabled model", source, known)?;
         }
     }
     if let Some((choice, source)) = plan.proxy.as_ref().zip(proxy_source) {
         writeln!(report, "Proxy {choice}: {source}").unwrap();
     }
+    report_assets(&mut report, "", asset_sources);
 
     let Some((selected, source)) = default else {
         return Ok((plan, report));
@@ -397,6 +522,11 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         let (account, account_source) = bindings.get(&model.account).ok_or(
             "enabled model references an undefined account. Bind it in config.local.toml or the Profile local TOML.",
         )?;
+        if model.customized() && account.mode == Mode::Native {
+            return Err(format!(
+                "Model {alias} in {model_source} has Pi options that require an explicit openai-completions account."
+            ));
+        }
         let provider = &account.provider;
         let provider_id = provider.to_ascii_lowercase();
         if providers
@@ -406,12 +536,10 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
             return Err("enabled accounts must use distinct Pi provider IDs.".into());
         }
         if model_ids
-            .insert((provider_id, model.id.to_lowercase()), &model.id)
-            .is_some_and(|old| old != &model.id)
+            .insert((provider_id, model.id.to_lowercase()), model)
+            .is_some_and(|old| old != model)
         {
-            return Err(
-                "enabled model IDs on one Pi provider must differ beyond letter case.".into(),
-            );
+            return Err("conflicting definitions for enabled model aliases on one Pi provider. Use identical definitions or model IDs that differ beyond letter case.".into());
         }
         writeln!(
             report,
@@ -426,6 +554,63 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
     Ok((plan, report))
 }
 
+fn secrets(config: &Path) -> Result<BTreeMap<String, String>> {
+    let invalid =
+        "invalid secrets.toml. Use a regular user-owned 0600 file with top-level string entries.";
+    let Some(dir) = Dir::open(config, false).map_err(|_| invalid)? else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(file) = fs::open_regular(&dir.entry("secrets.toml")).map_err(|_| invalid)? else {
+        return Ok(BTreeMap::new());
+    };
+    let metadata = file.metadata().map_err(|_| invalid)?;
+    // geteuid reads process metadata without taking any arguments.
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { geteuid() }
+        || metadata.mode() & 0o7777 != 0o600
+    {
+        return Err(invalid.into());
+    }
+    let mut contents = String::new();
+    file.take(FILE_LIMIT + 1)
+        .read_to_string(&mut contents)
+        .map_err(|_| invalid)?;
+    if contents.len() as u64 > FILE_LIMIT {
+        return Err(invalid.into());
+    }
+    toml::from_str(&contents).map_err(|_| invalid.into())
+}
+
+pub fn keys<'a>(
+    config: &Path,
+    accounts: &'a Accounts,
+    included: impl Fn(&str) -> bool,
+) -> Result<BTreeMap<&'a str, String>> {
+    let accounts = accounts.iter().filter(|(name, _)| included(name));
+    let secrets = if accounts
+        .clone()
+        .any(|(_, account)| account.mode == Mode::Secret)
+    {
+        secrets(config)?
+    } else {
+        BTreeMap::new()
+    };
+    Ok(accounts
+        .filter_map(|(name, account)| {
+            let value = match account.mode {
+                Mode::Native => None,
+                Mode::Env => account.key_env.as_ref().and_then(|key| env::var(key).ok()),
+                Mode::Secret => account
+                    .secret
+                    .as_ref()
+                    .and_then(|key| secrets.get(key).cloned()),
+            }?;
+            (!value.trim().is_empty() && !value.chars().any(char::is_control))
+                .then_some((name.as_str(), value))
+        })
+        .collect())
+}
+
 pub fn base(
     layers: config::Layers,
     config: &Path,
@@ -437,7 +622,7 @@ pub fn base(
     let Some(selected) = plan.model.as_deref() else {
         return Ok((plan, report));
     };
-    let keys = pi::keys(config, &plan.accounts, |_| true)?;
+    let keys = keys(config, &plan.accounts, |_| true)?;
     let unavailable: Vec<_> = plan
         .accounts
         .iter()
@@ -501,6 +686,9 @@ struct Project {
 struct Choice {
     model: Option<String>,
     proxy: Option<String>,
+    skills: Option<ModelList>,
+    prompts: Option<ModelList>,
+    rules: Option<ModelList>,
 }
 
 pub struct ProjectError {
@@ -530,6 +718,7 @@ pub fn overlay(
     let profile_selector = format!("profiles.{name}");
     let mut overlay = Overlay::default();
     let (mut model_report, mut proxy_report) = (String::new(), String::new());
+    let mut asset_sources = AssetSources::new();
     for (dir, file, label, shared) in [
         (project, ".pryce.toml", "L5 .pryce.toml", true),
         (
@@ -543,7 +732,7 @@ pub fn overlay(
             dir,
             file,
             label,
-            "Use model selection in project selectors, with proxy selection only in L6.",
+            "Select a model, skills, prompts or rules in project selectors. Select a proxy only in L6.",
         )
         .map_err(|message| ProjectError {
             // The TOML reader prefixes I/O errors with the label and parse errors with "invalid".
@@ -572,6 +761,17 @@ pub fn overlay(
             ),
         ] {
             let source = format!("{label} [{selector}]");
+            select_assets(
+                &mut overlay.assets,
+                &mut asset_sources,
+                [
+                    ("skills", choice.skills),
+                    ("prompts", choice.prompts),
+                    ("rules", choice.rules),
+                ],
+                &source,
+                Some(&plan.assets),
+            )?;
             if let Some(proxy) = choice.proxy {
                 check_proxy_choice(&plan.proxies, &proxy, &source, false)?;
                 proxy_report = format!("Project proxy {proxy}: {source}\n");
@@ -597,5 +797,7 @@ pub fn overlay(
             }
         }
     }
-    Ok((overlay, model_report + &proxy_report))
+    let mut report = model_report + &proxy_report;
+    report_assets(&mut report, "Project ", asset_sources);
+    Ok((overlay, report))
 }

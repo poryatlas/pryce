@@ -1,4 +1,4 @@
-use crate::{Result, fs};
+use crate::{Result, assets::Selection, fs};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -23,6 +23,8 @@ pub struct Overlay {
     pub selection: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
+    #[serde(default, skip_serializing_if = "Selection::is_empty")]
+    pub assets: Selection,
 }
 
 pub fn id(root: &Path) -> String {

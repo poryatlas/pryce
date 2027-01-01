@@ -3,6 +3,8 @@ use std::{env, process::ExitCode};
 use std::{ffi::OsStr, path::Path};
 
 #[cfg(target_os = "linux")]
+mod assets;
+#[cfg(target_os = "linux")]
 mod config;
 #[cfg(target_os = "linux")]
 mod fs;
@@ -27,7 +29,7 @@ const HELP: &str = "Pryce — configuration and assets for AI developer environm
 
 Usage:
   pryce [--help | --version]
-  pryce init <profile> --host pi [--no-input]
+  pryce init <profile> --host pi [--no-input] [--starter]
   pryce show <profile> [--project <path>]
   pryce apply <profile> [--dry-run] [--project <path>] [--install]
   pryce clean <profile> [--dry-run] [--project <path>]
