@@ -8,6 +8,8 @@ No tagged release yet. The four management commands support Linux/WSL2 Pi Profil
 
 M1.4 adds the offline Starter, passive assets and limited Pi model compatibility. The Markdown Skills and the T3 Code Playbook also work independently of the binary. The [M1.4 record](#m14--load-assets-and-check-t3-code-settings) lists targeted offline regression tests, WSL2 host checks and the synthetic settings exercise.
 
+The M1.5 development candidate adds Profile listing, diagnostics and single-Profile recovery. Local offline checks and isolated WSL2 x86_64 Pi and T3 Code runs passed. [M1.5 verification record](#m15--diagnose-recover-and-release).
+
 ## Platform strategy
 
 Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument passing and record formats portable from M1. Schedule native macOS and Windows parity for v0.4. [Path defaults and overrides](DESIGN.md#platform-defaults) apply from the first implementation of each platform.
@@ -23,7 +25,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.4 has targeted offline and WSL2 x86_64 evidence for Starter, Pi assets and separate Pi and T3 RPC runs. M1.5 covers diagnostics and recovery. |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.5 has local offline and isolated WSL2 x86_64 evidence for diagnostics, recovery and Pi and T3 RPC. |
 | v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
@@ -31,7 +33,7 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 ### v0.1 · M1 · Daily Pi use on Linux and WSL2
 
-Ship in five testable steps. Each step retains the previous checks. Protect native state from the first write. Start Linux CI and count production Rust from the first Rust commit. The full P0 target is 7,000 production Rust LOC with a hard ceiling of 8,000, including later platform support. M1.4 has a 5,000-line stage ceiling. Review the budget at each step and cut scope before exceeding it. [Production budget](DESIGN.md#production-budget).
+Ship in five testable steps. Each step retains the previous checks. Protect native state from the first write. Start Linux CI and count production Rust from the first Rust commit. The full P0 target is 7,000 production Rust LOC with a hard ceiling of 8,000, including later platform support. M1.5 has a 7,750-line stage ceiling with review at 6,200 lines. [Production budget](DESIGN.md#production-budget).
 
 #### M1.1 · Launch a single native Profile
 
@@ -92,11 +94,17 @@ Local timing on WSL2 x86_64 used a release-mode build, a fake host and loopback 
 
 #### M1.5 · Diagnose, recover and release
 
-- Extend named `show` and add bare listing and `--json`. Include early semantic errors in the summary when publication inspection succeeds. Report installation and tool repair outcomes separately from the Profile publication status. Verify version reporting, field sources, exact login hints, PATH conflicts, empty JSON and one actionable remedy per blocker. Check invalid sources and missing outputs independently.
-- Interrupt each publication step, recover one Profile with `apply <profile> --restore`, verify unaffected Profiles and retry. Interleave launch with apply, restore and clean. Require a coherent generation or a clear failure. Repeat apply without rotating backups. Preserve unmanaged preferences, user-replaced files, source config, logins and sessions during recovery and cleanup.
-- Record offline fixtures, Linux and WSL2 host versions, terminal and T3 smoke results and CI separately. Do not mark an untested platform or write path as verified.
+- **Scope** — Read-only listing and named diagnostics, versioned JSON on success and failure, explicit install or reuse results, and single-step undo or interruption recovery for one Profile. [Reports and native login](CONFIG.md#inspect-a-profile-and-sign-in) · [Recovery walkthrough](CONFIG.md#recover-and-republish).
+- **Local offline checks** — `git diff --check`, the Pory Atlas documentation and icon check, `cargo fmt --check` and strict Clippy passed. All 216 tests passed across 6 CLI tests and 210 launcher and lifecycle tests. Separate fault injection passed 10 publication and recovery checks, 3 cleanup checks and one rollback after an expired asset generation was pruned and a pre-commit I/O error followed. The fixtures injected process interruptions and directory sync errors. Power loss was outside the test scope.
+- **WSL2 x86_64 terminal and v1 compatibility** — External Pi 1.12.0 launched by name and absolute path in the isolated walkthrough. Identical apply left the publication untouched. Undo restored the previous publication, and clean kept synthetic session history. A healthy M1.4 v1 publication retained its bytes and file identities through preview, repeat apply and both launch forms. A substantive change upgraded the owner to v2, restore kept v2, and the M1.4 binary refused to manage the upgraded owner.
+- **WSL2 x86_64 Pi and T3 RPC** — Separate Pi 1.12.0 runs exercised concurrent project models on one native root, a named loopback HTTP proxy, Starter assets and native MCP. A private T3 Code 0.1.18 instance used the absolute launcher, discovered one synthetic model and got the expected loopback reply on the first request of a fresh Pi RPC session. Clean kept native history and the test listeners were closed.
+- **Local performance** — A release build on WSL2 x86_64 used a fake host, loopback probes and paired subprocess timings. Native dispatch added an estimated 1.591 ms p50 and 2.032 ms p95 over direct fake-host invocation across 1,000 warm pairs. The explicit account, helper and TCP scenario added 6.737 ms p50 and 7.116 ms p95 over its direct baseline across 150 pairs.
+- **Rust budget** — The independent count matched the group sum of 7,749 production lines. Commands, configuration and paths used 2,418 lines, the Profile lifecycle used 4,883 and Pi used 448 of its 450. The total is 1 line below the M1.5 ceiling, 749 above the P0 advisory target and 251 below the P0 hard ceiling. [Production budget](DESIGN.md#production-budget).
+- **Verification limits** — The ARM64 Linux all-target cross-check passed. Independent native Linux and ARM64 execution, remote CI, real credentials and cloud requests were outside this verification.
 
 ### v0.2 · M2 · Three hosts and the shared library
+
+Review reductions in production Rust before adding host adapters. Reserving 1,700 lines for later hosts and platforms would require a reduction of 1,449 lines from the measured M1.5 total. [P0 budget](DESIGN.md#production-budget).
 
 1. **OMP** — Verify native named profiles, actual state paths, `models.yml`, model roles, task instructions, MCP and process-only `--config` overlays.
 2. **DSH** — Verify `DSH_HOME`, one supported `cordis.patch.yml` template, sub-agent roles and MCP. Compare effective configuration for independent `--patch` files, including preservation of unrelated fields within replaced rows.

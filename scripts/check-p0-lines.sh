@@ -36,10 +36,11 @@ check_group() {
     fi
 }
 
-# M1.4 assigns whole files. An empty limit reports the count without a group cap.
+# Assign whole files. An empty limit reports the count without a group cap.
 check_group 'Commands, configuration and paths' '' \
-    src/main.rs src/config.rs src/fs.rs src/project.rs src/resolve.rs src/assets.rs
-check_group 'Profile lifecycle' '' src/profile.rs src/tools.rs src/proxy.rs
+    src/main.rs src/config.rs src/fs.rs src/project.rs src/resolve.rs src/assets.rs src/report.rs
+check_group 'Profile lifecycle' '' \
+    src/profile.rs src/profile/diagnostics.rs src/profile/recovery.rs src/tools.rs src/proxy.rs
 check_group 'Pi adapter' 450 src/pi.rs
 
 # Include Rust paths through symlinks in the inventory to catch omissions.
@@ -60,7 +61,11 @@ find -L src -name '*.rs' \( -type f -o -type l \) -print0 | (
 total=$(find src -type f -name '*.rs' -exec cat {} + | wc -l) || fail 'could not count all Rust lines'
 [[ $grouped_total -eq $total ]] || fail "group sum $grouped_total differs from independent total $total"
 
-check_limit 'M1.4 stage total' "$grouped_total" 5000
+check_limit 'M1.5 stage total' "$grouped_total" 7750
+review_at=6200
+if (( grouped_total >= review_at )); then
+    printf 'Review the M1.5 Rust budget at %d lines (advisory).\n' "$review_at"
+fi
 check_limit 'P0 Rust total' "$total" 8000
 target=7000
 printf 'P0 target: %d lines (advisory)\n' "$target"

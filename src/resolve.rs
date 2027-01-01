@@ -6,6 +6,7 @@ use crate::{
     pi,
     project::Overlay,
     proxy::{self, Proxies},
+    report::{Checked, Reason},
     valid_name,
 };
 use serde::{Deserialize, Serialize};
@@ -213,9 +214,47 @@ fn select_assets(
     Ok(())
 }
 
-fn report_assets(report: &mut String, prefix: &str, sources: AssetSources) {
+#[derive(Serialize)]
+pub struct Provenance {
+    field: String,
+    source: String,
+    #[serde(skip)]
+    continuation: bool,
+}
+
+#[derive(Default, Serialize)]
+#[serde(transparent)]
+pub struct Sources(Vec<Provenance>);
+
+impl Sources {
+    fn add(&mut self, field: String, source: impl Into<String>) {
+        self.0.push(Provenance {
+            field,
+            source: source.into(),
+            continuation: false,
+        });
+    }
+
+    pub fn extend(&mut self, sources: Self) {
+        self.0.extend(sources.0);
+    }
+}
+
+impl std::fmt::Display for Sources {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, entry) in self.0.iter().enumerate() {
+            if index > 0 {
+                out.write_str(if entry.continuation { "; " } else { "\n" })?;
+            }
+            write!(out, "{}: {}", entry.field, entry.source)?;
+        }
+        Ok(())
+    }
+}
+
+fn report_assets(report: &mut Sources, prefix: &str, sources: AssetSources) {
     for (kind, sources) in sources {
-        writeln!(report, "{prefix}{kind} sources: {}", sources.join(", ")).unwrap();
+        report.add(format!("{prefix}{kind} sources"), sources.join(", "));
     }
 }
 
@@ -317,7 +356,9 @@ fn validate_account(name: &str, account: &Account) -> Result<()> {
     Ok(())
 }
 
-pub fn install_policy((global, local, _, _): &config::Layers) -> Result<(Proxies, Option<String>)> {
+pub fn install_policy(
+    (global, local, _, _): &config::Layers,
+) -> Checked<(Proxies, Option<String>)> {
     let choice = local
         .hosts
         .pi
@@ -326,8 +367,9 @@ pub fn install_policy((global, local, _, _): &config::Layers) -> Result<(Proxies
         .or(local.common.proxy.as_ref())
         .or(global.hosts.pi.proxy.as_ref())
         .or(global.common.proxy.as_ref());
-    proxy::validate(&local.proxies, choice.map(String::as_str))
-        .map_err(|error| format!("Global L1/L2 install policy: {error}"))?;
+    proxy::validate(&local.proxies, choice.map(String::as_str)).map_err(|error| {
+        Reason::InstallPolicy.err(format!("Global L1/L2 install policy: {error}"))
+    })?;
     Ok((local.proxies.clone(), choice.cloned()))
 }
 
@@ -341,8 +383,8 @@ fn check_proxy_choice(proxies: &Proxies, choice: &str, source: &str, inherit: bo
     }
 }
 
-pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan, String)> {
-    let mut report = String::new();
+pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan, Sources)> {
+    let mut report = Sources::default();
     let mut catalog = BTreeMap::new();
     for (source, models) in [
         ("L1 config.toml", global.models),
@@ -434,7 +476,7 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         .map_err(|error| format!("L4 Profile local TOML: {error}"))?;
     plan.proxies.extend(private.proxies);
     for (key, (value, source)) in environment {
-        writeln!(report, "Environment {key}: {source}").unwrap();
+        report.add(format!("Environment {key}"), source);
         plan.env.insert(key, value);
     }
     let mut default = None;
@@ -499,16 +541,16 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         }
     }
     if let Some((choice, source)) = plan.proxy.as_ref().zip(proxy_source) {
-        writeln!(report, "Proxy {choice}: {source}").unwrap();
+        report.add(format!("Proxy {choice}"), source);
     }
     report_assets(&mut report, "", asset_sources);
 
     let Some((selected, source)) = default else {
         return Ok((plan, report));
     };
-    writeln!(report, "Default model {selected}: {source}").unwrap();
+    report.add(format!("Default model {selected}"), source);
     if !list_sources.is_empty() {
-        writeln!(report, "Enabled model sources: {}", list_sources.join(", ")).unwrap();
+        report.add("Enabled model sources".into(), list_sources.join(", "));
     }
     let enabled = enabled.unwrap_or_else(|| vec![selected.clone()]);
     if !enabled.contains(&selected) {
@@ -541,12 +583,12 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         {
             return Err("conflicting definitions for enabled model aliases on one Pi provider. Use identical definitions or model IDs that differ beyond letter case.".into());
         }
-        writeln!(
-            report,
-            "Model {alias}: {model_source}; account {}: {account_source}",
-            model.account
-        )
-        .unwrap();
+        report.add(format!("Model {alias}"), *model_source);
+        report.0.push(Provenance {
+            field: format!("account {}", model.account),
+            source: (*account_source).into(),
+            continuation: true,
+        });
         plan.accounts.insert(model.account.clone(), account.clone());
         plan.models.push((alias, model.clone()));
     }
@@ -611,45 +653,30 @@ pub fn keys<'a>(
         .collect())
 }
 
-pub fn base(
-    layers: config::Layers,
-    config: &Path,
-    root: &Path,
-    previous: &Plan,
-) -> Result<(Plan, String)> {
-    let (mut plan, mut report) = source(layers)?;
-    plan.owners.clone_from(&previous.owners);
-    let Some(selected) = plan.model.as_deref() else {
-        return Ok((plan, report));
-    };
-    let keys = keys(config, &plan.accounts, |_| true)?;
-    let unavailable: Vec<_> = plan
-        .accounts
+pub fn unavailable(plan: &Plan, keys: &BTreeMap<&str, String>) -> Vec<String> {
+    plan.accounts
         .iter()
         .filter(|(name, account)| account.mode != Mode::Native && !keys.contains_key(name.as_str()))
         .map(|(name, _)| name.clone())
-        .collect();
-    for name in unavailable {
-        if plan.route(selected)?.0.account == name {
-            return Err(format!(
-                "required account {name} has no credential. Set its configured source and reapply."
-            ));
-        }
+        .collect()
+}
+
+pub fn omit_accounts(plan: &mut Plan, names: &[String]) {
+    for name in names {
         if let Some(source) = plan
             .accounts
-            .remove(&name)
+            .remove(name)
             .and_then(|account| account.key_env)
         {
             plan.env.insert(source, None);
         }
-        writeln!(
-            report,
-            "Optional account {name} unavailable: set its configured credential and reapply."
-        )
-        .unwrap();
     }
     plan.models
         .retain(|(_, model)| plan.accounts.contains_key(&model.account));
+}
+
+pub fn bind(plan: &mut Plan, previous: &Plan) -> Checked<()> {
+    plan.owners.clone_from(&previous.owners);
 
     for (name, account) in &plan.accounts {
         let provider = &account.provider;
@@ -659,16 +686,55 @@ pub fn base(
             .find(|(id, _)| id.eq_ignore_ascii_case(provider));
         if let Some((id, (old_name, old_account))) = claim {
             if account.mode == Mode::Native {
-                return Err("Pi provider ID belongs to an explicit binding. Select a different native provider.".into());
+                return Err(Reason::NativeBinding.err(
+                    "Pi provider ID belongs to an explicit binding. Select a different native provider.",
+                ));
             }
             if id != provider || old_name != name || old_account != account {
-                return Err("Pi provider ID already belongs to another binding. Choose a new custom provider ID.".into());
+                return Err(Reason::NativeBinding.err(
+                    "Pi provider ID already belongs to another binding. Choose a new custom provider ID.",
+                ));
             }
         } else if account.mode != Mode::Native {
             plan.owners
                 .insert(provider.clone(), (name.clone(), account.clone()));
         }
     }
+    Ok(())
+}
+
+pub fn base(
+    layers: config::Layers,
+    config: &Path,
+    root: &Path,
+    previous: &Plan,
+) -> Checked<(Plan, String)> {
+    let (mut plan, sources) = source(layers)
+        .map_err(|error| Reason::ConfigInvalid.err(format!("configuration error: {error}")))?;
+    let mut report = sources.to_string();
+    if !report.is_empty() {
+        report.push('\n');
+    }
+    let keys = keys(config, &plan.accounts, |_| true)
+        .map_err(|error| Reason::CredentialUnavailable.err(error))?;
+    let missing = unavailable(&plan, &keys);
+    for name in &missing {
+        if plan.model.as_deref().is_some_and(|alias| {
+            plan.route(alias)
+                .is_ok_and(|(model, _)| &model.account == name)
+        }) {
+            return Err(Reason::CredentialUnavailable.err(format!(
+                "required account {name} has no credential. Set its configured source and reapply."
+            )));
+        }
+        writeln!(
+            report,
+            "Optional account {name} unavailable: set its configured credential and reapply."
+        )
+        .unwrap();
+    }
+    omit_accounts(&mut plan, &missing);
+    bind(&mut plan, previous)?;
     pi::check_auth(root, &plan)?;
     Ok((plan, report))
 }
@@ -691,34 +757,21 @@ struct Choice {
     rules: Option<ModelList>,
 }
 
-pub struct ProjectError {
-    pub message: String,
-    pub unreadable: bool,
-}
-
-impl From<String> for ProjectError {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            unreadable: false,
-        }
-    }
-}
-
-pub fn overlay(
+pub fn overlay_sources(
     config: &Path,
     name: &str,
     project: &Path,
     id: &str,
     plan: &Plan,
-) -> std::result::Result<(Overlay, String), ProjectError> {
+) -> Checked<(Overlay, Sources)> {
     let local = config.join("projects");
     let local_file = format!("{id}.toml");
     let local_label = format!("L6 projects/{local_file}");
     let profile_selector = format!("profiles.{name}");
     let mut overlay = Overlay::default();
-    let (mut model_report, mut proxy_report) = (String::new(), String::new());
+    let (mut model_source, mut proxy_source) = (None, None);
     let mut asset_sources = AssetSources::new();
+    let invalid = |error: String| Reason::ProjectInvalidConfig.err(error);
     for (dir, file, label, shared) in [
         (project, ".pryce.toml", "L5 .pryce.toml", true),
         (
@@ -734,12 +787,13 @@ pub fn overlay(
             label,
             "Select a model, skills, prompts or rules in project selectors. Select a proxy only in L6.",
         )
-        .map_err(|message| ProjectError {
-            // The TOML reader prefixes I/O errors with the label and parse errors with "invalid".
-            unreadable: message
-                .strip_prefix(label)
-                .is_some_and(|rest| rest.starts_with(':')),
-            message,
+        .map_err(|mut failure| {
+            failure.reason = if failure.reason == Reason::ConfigUnreadable {
+                Reason::ProjectUnreadable
+            } else {
+                Reason::ProjectInvalidConfig
+            };
+            failure
         })?
         else {
             continue;
@@ -750,7 +804,9 @@ pub fn overlay(
                 .chain(layer.profiles.values())
                 .any(|choice| choice.proxy.is_some())
         {
-            return Err(String::from("proxy selection is unsupported in L5 .pryce.toml. Move it to the L6 local project file.").into());
+            return Err(Reason::ProjectInvalidConfig.err(
+                "proxy selection is unsupported in L5 .pryce.toml. Move it to the L6 local project file.",
+            ));
         }
         for (selector, choice) in [
             ("common", layer.common),
@@ -771,33 +827,44 @@ pub fn overlay(
                 ],
                 &source,
                 Some(&plan.assets),
-            )?;
+            )
+            .map_err(invalid)?;
             if let Some(proxy) = choice.proxy {
-                check_proxy_choice(&plan.proxies, &proxy, &source, false)?;
-                proxy_report = format!("Project proxy {proxy}: {source}\n");
+                check_proxy_choice(&plan.proxies, &proxy, &source, false).map_err(invalid)?;
+                proxy_source = Some(source.clone());
                 overlay.proxy = Some(proxy);
             }
             if let Some(alias) = choice.model {
-                let base = plan.model.as_deref().ok_or_else(|| format!(
-                    "{source} cannot select a model without a Profile default. Set the Profile model first."
-                ))?;
+                let base = plan.model.as_deref().ok_or_else(|| {
+                    Reason::ProjectInvalidConfig.err(format!(
+                        "{source} cannot select a model without a Profile default. Set the Profile model first."
+                    ))
+                })?;
                 let hint = format!(
                     "Set the model per Profile, for example in [{profile_selector}]. Remove any incompatible [common] or [hosts.pi] selection."
                 );
-                let (model, _) = plan
-                    .route(&alias)
-                    .map_err(|_| format!("{source} selects a model that is not enabled. {hint}"))?;
-                if model.account != plan.route(base)?.0.account {
-                    return Err(format!(
+                let (model, _) = plan.route(&alias).map_err(|_| {
+                    Reason::ProjectInvalidConfig.err(format!(
+                        "{source} selects a model that is not enabled. {hint}"
+                    ))
+                })?;
+                if model.account != plan.route(base).map_err(invalid)?.0.account {
+                    return Err(Reason::ProjectInvalidConfig.err(format!(
                         "{source} must select a model from the same account as the Profile default. {hint}"
-                    ).into());
+                    )));
                 }
-                model_report = format!("Project model {alias}: {source}\n");
+                model_source = Some(source);
                 overlay.selection = Some(alias);
             }
         }
     }
-    let mut report = model_report + &proxy_report;
+    let mut report = Sources::default();
+    if let Some((alias, source)) = overlay.selection.as_ref().zip(model_source) {
+        report.add(format!("Project model {alias}"), source);
+    }
+    if let Some((proxy, source)) = overlay.proxy.as_ref().zip(proxy_source) {
+        report.add(format!("Project proxy {proxy}"), source);
+    }
     report_assets(&mut report, "Project ", asset_sources);
     Ok((overlay, report))
 }

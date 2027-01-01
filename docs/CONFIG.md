@@ -44,14 +44,15 @@ The temporary HOME and fresh configuration are for a smoke test without a login.
        ln -sT -- "$pi_executable" "$demo/tools/pi/current/bin/pi"
    ```
 
-3. Inspect the Profile, preview publication, then apply. `show` reports configuration, published state and Pi executable readiness separately. The preview writes nothing. The second apply with identical resolved inputs leaves the published files unchanged.
+3. List Profiles, inspect `pi-work`, then preview and publish it. The second apply with identical resolved inputs leaves the published files unchanged.
 
    ```sh
+   demo_pryce show
    demo_pryce show pi-work
    demo_pryce apply pi-work --dry-run
    demo_pryce apply pi-work
    demo_pryce apply pi-work
-   demo_pryce show pi-work
+   demo_pryce show pi-work --json
    ```
 
 4. Run Pi's version check through the absolute launcher path and then by name. Both commands start with an empty environment and supply only the temporary HOME and the runtime's `PATH`.
@@ -62,7 +63,7 @@ The temporary HOME and fresh configuration are for a smoke test without a login.
    env -i HOME="$demo/home" PATH="$demo/home/bin:$PATH" pi-work --version
    ```
 
-   Pryce hands off to Pi via Unix `exec` with `PRYCE_PROFILE=pi-work` and `PI_CODING_AGENT_DIR` set to `"$demo/data/roots/pi-work"`. An unauthenticated `--list-models` check can complete with no models available. Use a persistent Profile launcher for sign-in and T3 Code. [T3 launcher instructions](T3_CODE.md#use-the-pi-launcher).
+   Pryce hands off to Pi via Unix `exec` with `PRYCE_PROFILE=pi-work` and `PI_CODING_AGENT_DIR` set to `"$demo/data/roots/pi-work"`. An unauthenticated `--list-models` check can complete with no models available. Use a persistent Profile for [native sign-in](#inspect-a-profile-and-sign-in) and [T3 Code](T3_CODE.md#use-the-pi-launcher).
 
 5. When finished with the launcher, preview and clean using the original configuration. Check that the publication is gone and any native state you created is still in the Pi root.
 
@@ -74,13 +75,52 @@ The temporary HOME and fresh configuration are for a smoke test without a login.
 
 ## M1.1 configuration and recovery
 
-- All four management commands take an explicit Profile name and accept `--config-dir <path>` before or after the subcommand. Config lookup follows `--config-dir`, `PRYCE_CONFIG_DIR`, then `$XDG_CONFIG_HOME/pryce` or `~/.config/pryce`. Bare `pryce` displays help. `--help` and `--version` work without a Profile.
+- `init`, `apply` and `clean` require a Profile name. All management commands accept `--config-dir <path>` before or after the subcommand. Config lookup follows `--config-dir`, `PRYCE_CONFIG_DIR`, then `$XDG_CONFIG_HOME/pryce` or `~/.config/pryce`. `--help` and `--version` work without a Profile.
 - For data, `PRYCE_DATA_DIR` takes precedence over top-level `data_dir` in L2 `config.local.toml`. The default is `$XDG_DATA_HOME/pryce` or `~/.local/share/pryce`. `tools_dir` and `bin_dir` in the same local file default to `<data_dir>/tools` and `~/.local/bin`. Keep local configuration out of Git.
 - Relative `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` paths start from the management command's working directory. For example, `--config-dir ./cfg` and `PRYCE_DATA_DIR=./data` select sibling directories when used from the same working directory. Relative `data_dir`, `tools_dir`, `bin_dir` and `[hosts.pi] executable` paths in `config.local.toml` start from the configuration directory. `~` expands using `HOME` in either case.
 - Use real directory components throughout the config path and paths to Pryce-managed directories, including data and launcher directories. Symlink components in those paths are rejected. The external Pi executable entry may be a symlink.
 - To use Pi directly, add `[hosts.pi]` to `config.local.toml` and set `executable` to the path of the installed program. If that override is invalid, fix or remove it. With the override absent, Pryce checks only `<tools_dir>/pi/current/bin/pi`. Launcher lookup uses `PATH`, and `apply --install` uses it to find npm and Node. Host lookup never scans `PATH` or global installations for Pi.
 - `apply` publishes `<bin_dir>/pi-work` as a symlink to Pryce. The adjacent `.pi-work.pryce.json` holds `version`, `profile` and `spec`. `spec` is the absolute path to `<data_dir>/compiled/profiles/pi-work/launch.json`. The persistent `<data_dir>/profiles/pi-work/owner.json` records the canonical config directory, Profile name and host.
 - Preview with `apply --dry-run` or `clean --dry-run` before changing publication. Both previews and `show` are read-only. [Publication and recovery steps](#recover-and-republish).
+
+### Inspect a Profile and sign in
+
+Run `pryce` or `pryce show` to list source Profiles and active registrations belonging to the selected config directory, sorted by name and deduplicated. The list skips local companion files and idle records with no source. An empty list succeeds. Scan errors are reported separately from issues with individual Profiles. Listing skips project, credential and native file reads, network probes and subprocesses.
+
+`pryce show pi-work` checks source configuration, publication, runtime readiness and recovery separately. Use `apply --dry-run` for a changed plan or a new publication. If published paths have moved, `show` reports `outdated` and directs you to clean the original registration before applying with the new paths. A damaged publication, such as one with a missing locator, can report `unknown` even with a saved snapshot. Follow the output repair or clean remedy before applying again. Missing Pi, credential failures and unreadable snapshots can be reported separately while an unchanged plan or project overlay stays `current`.
+
+Unchecked fields can report `not_checked`. When publication inspection fails, Pryce checks available source semantics and skips credential and native file reads and proxy probes. An ownership error also stops project and recovery checks. With trusted inputs and outputs, a binding conflict for a known participating account can still be reported if credentials are unreadable. Unreadable optional credentials remain unknown. If the launcher is shadowed on `PATH`, use the reported absolute path or fix `PATH` order.
+
+For native login, use your usual HOME and persistent paths. Run the login command from named `show` when it can verify the native Pi entry. That command sets `PI_CODING_AGENT_DIR` to the managed root and runs the absolute Pi executable. Enter `/login` in Pi. The report can also provide a separate command to check the Pi version manually. Diagnostics never run Pi. After publishing, use the Profile launcher for daily work.
+
+Add `--json` once before or after the subcommand, for example `pryce --json show` or `pryce show pi-work --json`. Management commands emit one JSON object to stdout with empty stderr, including on failure. The object contains `schema_version` (currently `1`), `pryce_version`, `command`, `dry_run`, `ok`, `profiles` and `issues`. Listing uses `command = "list"`; listing succeeds (`ok = true`, exit 0) when directory scanning succeeds even if individual Profiles report per-Profile errors in `issues`, so scripts should inspect `issues` as well as `ok`. `profiles` is an array even for a single Profile. Issues carry a stable code, severity and remedy. Exit codes are 0 for success, 1 for a blocker or failed operation, and 2 for invalid arguments with zero writes. Plain `--help` and `--version` remain text.
+
+JSON can include local paths and commands. It excludes credentials, environment values, endpoints, helper arguments, host output, raw inputs and internal records. Named text failures go to stderr.
+
+| Issue code | Remedy |
+| --- | --- |
+| `invalid_arguments` | Run `pryce --help` for available options and pass a safe Profile name and supported flags. |
+| `scan_failed` | Check the configured Profile and data directories and rerun `pryce show`. |
+| `config_invalid` | Fix the source configuration, such as an undefined model alias, invalid asset selection, or overlapping `bin_dir` / `config_dir` paths. |
+| `config_unreadable` | Use regular, readable source files at the configured paths. |
+| `project_invalid` | Check that `--project` names an existing directory with a UTF-8 path, use the original registered project root or a distinct one for an ID collision, or fix the selection. Put project proxy selection in the local L6 file. |
+| `project_conflict` | Preserve a conflicting overlay and follow the reported remedy: restore the original registered file and identity when recovery requires the prior file, or leave the path absent when the slot must stay empty. Named `show --json` and project unregistration report the conflicting registered overlay in `project_paths`. During interrupted restore, this field may be absent if preflight fails before the recovery target is reported. |
+| `installation_conflict` | Set tool and launcher destinations apart from protected Pryce paths. |
+| `installation_failed` | Check npm and the default tool directory. For a global install proxy policy or runtime error, check the global L1/L2 selection, its definition in L2 and the proxy service. |
+| `pi_unavailable` | Configure an executable Pi file in `[hosts.pi]` in `config.local.toml`, or place one at `<tools_dir>/pi/current/bin/pi` (or run `apply --install`). |
+| `credential_unavailable` | Restore the configured credential source for the reported account. |
+| `native_conflict` | Follow the targeted remedy. Privately back up and repair invalid native JSON, preserving an object-valued `providers` field in `models.json` when present. For a missing managed row, follow the clean and apply remedy or use a restore that passes preflight. Back up an edited row before moving only that row aside. For an ambiguous, changed staged, or interrupted-transaction `models.json`, preserve the native and staged files and verify the recorded delivery. Use a distinct ID for a binding or case conflict. |
+| `capacity_exceeded` | Reduce selected inputs. If a merged `models.json` would exceed 256 KiB, privately back it up before reducing its contents, or reduce the configured models. |
+| `ownership_conflict` | Check the owning directories or select a distinct Profile name. |
+| `publication_unchecked` | Set `PRYCE_DATA_DIR` to the original data directory and rerun `show`. |
+| `publication_invalid` | Run named `show` with the owning configuration and follow the reported remedy. Move an occupied entry aside before applying, use real directories without symlink components, or restore an original registered output before retrying a blocked recovery. |
+| `publication_outdated` | Warning emitted by listing or named `show` when configuration changed since the last apply; run `pryce apply <profile>`. |
+| `path_missing` | Warning emitted by named `show` when the published launcher is not on `PATH`; invoke its reported absolute path or add its directory to `PATH`. |
+| `path_shadowed` | Warning emitted by named `show` when another `PATH` entry precedes the managed launcher; invoke its reported absolute path or put its directory first on `PATH`. |
+| `cleanup_failed` | When cleanup remains pending, move conflicting entries aside and retry apply, restore or clean. When JSON reports `cleanup: "partial"`, matching outputs were already cleaned and recovery eligibility was revoked; move the conflicting entries aside before applying again. |
+| `proxy_unavailable` | Check the selected HTTP proxy service and configured candidates. |
+| `recovery_unavailable` | When no target is available, check eligibility with read-only `pryce show pi-work`. When a required transaction snapshot is missing or replaced, preserve the native root, ownership record, backups and staged files, restore the original snapshot with its original identity, or use a separate Profile or data directory. |
+| `operation_failed` | Review the selected paths and permissions before retrying the command. |
 
 <a name="planned-layered-configuration"></a>
 
@@ -190,7 +230,7 @@ model = "review"
 ### Choose native or explicit authentication
 
 - Keep the scaffolded Profile with just `host = "pi"` and no inherited `model` to let Pi choose its own model and login. To select a model while using Pi's own login, keep the aliases and replace the entire `[accounts.office]` table above with the example below. In L2 and L4, `mode = "native"` accepts only `provider` and `mode`. Remove `protocol`, `base_url`, `key_env` and `secret` when converting an explicit account. Use a provider and model IDs available in your Pi root and sign in through the Profile launcher.
-- Explicit `env` and `secret` accounts require `openai-completions`, a distinct custom provider ID and an HTTP(S) base URL without credentials, query or fragment. Keep IDs distinct regardless of letter case. Once Pryce writes the provider's row to `models.json`, that ID stays bound to the account name, mode, protocol, endpoint and source reference across clean. Rotate usable values at the same reference. Choose a new ID when changing a previously published binding.
+- Explicit `env` and `secret` accounts require `openai-completions`, a distinct custom provider ID and an HTTP(S) base URL without credentials, query or fragment. Keep IDs distinct regardless of letter case. Once Pryce writes the provider's row to `models.json`, that ID stays bound to the account name, mode, protocol, endpoint and source reference across clean and restore. Rotate usable values at the same reference. Use a new ID when changing a delivered binding or when a native-to-explicit change would prevent restoring the previous publication.
 - The default explicit account needs a usable credential at apply and launch. At apply, a missing optional key omits that account and its routes from the plan. An omitted account acquires no new provider ownership and Pryce skips its native auth check. You can correct a never-published binding before supplying its key and applying with the same ID. Pryce clears inherited explicit key source variables even for omitted accounts. If a published optional route loses its key, restore the source or apply again to omit it before launching. Pryce preserves account identity in either case. A catalog alias outside the enabled list needs no key.
 - `apply` updates Pryce's provider rows under `providers` in the Profile's native `models.json` and preserves other rows. A matching native `auth.json` entry conflicts with an explicit account when its routes are published or launched. Resolve the login conflict through Pi or select an unused custom provider ID. Pryce passes credentials through internal environment references and leaves native auth intact. It keeps credential values out of arguments, plans and diagnostics. [Managed file recovery](#recover-and-republish).
 - With a configured model, Pryce sets Pi's initial `--provider` and `--model`. Before `--`, remove caller-supplied `--provider`, `--model`, `--models` and `--api-key` for that launcher. `--agent-dir` conflicts with the Profile root in both native and managed modes. Pi handles model switches and session resumes after startup.
@@ -234,18 +274,32 @@ Repeat at a second project root with its own model choice to use two projects wi
 - **Edited project source** — Preview and reapply at that root. Other registrations keep their overlays if the effective base is unchanged.
 - **Missing or stale overlay** — Reapply the base or publish it as part of a project apply. An effective base change makes other registered overlays stale. If the closest overlay is stale or missing, run the apply command printed by the launcher. It includes the published Pryce binary, data directory, config directory, Profile and exact project root. Run it as printed, using the configured credential source where needed.
 - **Conflicting overlay** — `show`, `apply`, launch and `clean --project` report the absolute path of the conflicting `overlay.json`. Move it to a safe location first, then reapply the project or rerun the intended unregistration. Project clean and its dry run preserve both a conflicting file and its registration.
-- **Unregister or move a project** — Run `pryce clean pi-work --project . --dry-run` and `pryce clean pi-work --project .` at the registered root. Unregistration affects that exact root for the named Profile. A parent registration can match again. After a move, pass the original absolute root to `clean --project` even if the directory no longer exists, then register from the new root. To retain an L6 override, use the new ID reported by `show` as its filename.
+- **Unregister or move a project** — Run `pryce clean pi-work --project . --dry-run` and `pryce clean pi-work --project .` at the registered root. Unregistration affects that exact root for the named Profile. A parent registration can match again. A successful preview reports `recovery: "would_revoke"` in JSON if the snapshot contains that registration. Only actual unregistration invalidates the snapshot. A refusal or an unmatched root leaves it eligible. After a move, pass the original absolute root to `clean --project` even if the directory no longer exists, then register from the new root. To retain an L6 override, use the new ID reported by `show` as its filename.
 
 ### Recover and republish
 
-- If the publication cannot be inspected, `show` checks only the semantics of the Profile source and any requested project. It reports `Config: valid` for verified source, `Config: invalid` with the source error, or `Config: unknown` when evidence is insufficient. An ownership error takes priority and skips project and credential inspection. The command includes the project ID and selection sources when available and reports `Applied`, `Pi` and the original publication error on stderr. It exits nonzero with empty stdout and skips credential reads, native auth and model files, proxy helpers and TCP probes. When publication inspection succeeds, some semantic errors can still return before the summary. Unified reporting is planned for M1.5.
-- Reapply effective configuration or selected asset changes at the same fixed paths with `pryce apply pi-work`. Generation changes follow the effective base plan and selected asset bytes. Formatting edits, changes to source provenance and rotation of a usable credential at an unchanged reference leave the generation intact. Repeated identical apply leaves the publication untouched.
-- Before moving published paths, or after an interrupted publication, run `pryce clean pi-work` with the original owning config and data paths, then `pryce apply pi-work` with the intended paths. Completed Profile-wide cleanup unregisters its projects. Reapply each wanted project at its root. Clean preserves the owner record, native roots including model files, logins, preferences and history, tools and source configuration.
-- **Profile-wide cleanup blocked by an overlay** — If an overlay was replaced or cannot be verified, clean and its dry run report the absolute overlay path and exit nonzero. A real clean still removes other matching outputs and retains the project records needed to find that overlay again. Move the reported overlay aside safely and rerun the same `pryce clean pi-work` with the original config and data paths. Once cleanup succeeds, reapply the Profile and re-register projects as needed.
-- **Missing managed provider row** — Model-row errors from management commands or the launcher identify the absolute `models.json` path, provider ID and remedy. For a missing managed row, follow the named `clean` and `apply` steps with the owning config and data paths. Clean leaves the native model file untouched.
-- **Edited or unowned provider row** — Back up an edited managed row privately, then remove only the reported provider entry from `models.json`, preserving the rest of the file. Follow the missing-row recovery above and re-register any projects you need. To keep using the saved row in Pi, add it under a different unused provider ID. For an unowned row or a provider ID that conflicts by case, leave the existing row in place and use a new unused ID for the explicit account. Pryce refuses to adopt existing rows even when their contents match, including rows added after a binding was withdrawn. Repair malformed native JSON separately if reported.
-- If a different config directory already owns that Profile name in the selected data directory, use the owning config, a separate Profile name or a separate data directory. Ownership survives clean.
-- M1.5 is planned for snapshot `--restore`, bare Profile listing and JSON reports. [Roadmap](ROADMAP.md#v01--m1--daily-pi-use-on-linux-and-wsl2).
+To try undo before cleaning up the fresh smoke test, create `"$demo/config/profiles/pi-work.local.toml"` with the settings below and run `demo_pryce apply pi-work` again. Use `demo_pryce` for the three recovery commands below. After restoring, remove the temporary local file to bring the sources back in sync with the restored publication.
+
+```toml
+[settings]
+proxy = "off"
+```
+
+For an eligible Profile, inspect the recovery target and affected paths before restoring. Use the original owning config and data paths. If damaged configuration prevents data lookup, supply the original `PRYCE_DATA_DIR` explicitly.
+
+```sh
+pryce show pi-work
+pryce apply pi-work --restore --dry-run
+pryce apply pi-work --restore
+```
+
+- **Undo a publication** — Once two different publications have succeeded, restore can undo the latest one, including a project-only publication. An identical apply leaves the target in place. A successful undo consumes it. If restore fails with no target, use `show` to check eligibility. To publish the desired settings instead, edit the sources and preview `apply --dry-run`. Restore preserves source configuration and unrelated native preferences. Align the sources before applying again if you want to keep the restored behavior. Restore takes one name and cannot be combined with `--project` or `--install`.
+- **Review the impact** — The preview checks the target and reports launcher, spec and affected project paths. In JSON, `project_paths` lists affected overlays and `asset_paths` lists the affected managed directories when the asset generation changes. `models_path` appears only when managed Pi rows are affected. A proxy-only undo for a native Profile leaves `models.json` alone.
+- **Recover an interruption** — For an interrupted M1.5 apply, restore handles that operation and its immediate before-state. If the first apply was interrupted, recovery removes only the new outputs and managed rows it can verify. A retry cannot activate an older snapshot. For an interrupted restore, repeat the same restore. For interrupted cleanup or project unregistration, repeat the original clean command, with its project argument if used. If a required v2 transaction snapshot is missing or replaced, stop safely: preserve the native root, ownership record, backups and staged files, restore the original snapshot with its original identity before retrying, or switch to a separate Profile or data directory. For a v1 interruption without recorded intent, use the original clean and then republish.
+- **Resolve conflicts first** — Named `show` runs the same read-only recovery preflight as `apply --restore --dry-run` on trusted publications. A missing managed row can still be recoverable if the target passes preflight. Edited or malformed managed native data, replaced overlays, pending cleanup conflicts and replaced backup assets block recovery even with a saved snapshot. Preserve replacements and back up native files privately before following the specific remedy. Use a new custom ID for an unowned or case-conflicting row, or when changing a delivered binding after undo. The original binding remains reserved across restore. For a different Profile owner, use the owning config, a distinct name or a separate data directory.
+- **Preview and clean** — Run `pryce clean pi-work --dry-run`. Before moving published paths, clean with the original paths, then apply at the new paths and re-register projects. Profile-wide clean withdraws restore eligibility and preserves ownership, bindings, backup files, tools, configuration and native `roots/` including logins, preferences and sessions. If some outputs match while a launcher, locator or launch spec was replaced, clean removes matching outputs, resets the registration to idle, reports `cleanup: "partial"` in JSON, and leaves the replacement intact so you can move it aside before applying again. Project overlay or compiled asset conflicts keep cleanup pending until moved aside and retried.
+- **Reset a missing publication** — If Pryce can verify the published registration and that all managed outputs are absent, named full clean resets the registration so you can apply again. Preview lists project overlays to be unregistered, notes that native state is kept, and reports `recovery: "would_revoke"` in JSON when a backup is eligible. Only real clean resets the state and reports `cleanup: "cleaned"` on success. A missing registration has nothing to clean. When none of the outputs match and some are replaced or their absence is unverified, clean refuses and retains the files and recovery eligibility. Preview never changes eligibility.
+- **Reuse v1 publications** — A healthy v1 Profile can be inspected, launched, previewed and applied again unchanged. The first substantive modification upgrades `owner.json` to v2. The launch spec, locator and overlays stay at v1. Use M1.5 or later to manage an upgraded Profile. Restore leaves its owner record at v2.
 
 ## Install Pi with Pryce
 
@@ -271,10 +325,10 @@ For a fresh install, `<tools_dir>/pi` must stay outside `<data_dir>/roots`, `<da
 Preview and real apply share a preflight. An initial path conflict stops both before directory creation, npm, proxy probes or publication. Real apply reloads configuration and rechecks ownership, paths and state under the exclusive Profile lock. Under the tool lock it checks for a usable Pi again and verifies that `current` is free if installation is still needed.
 
 - **Invalid override** — Correct `[hosts.pi] executable`, or remove it to use the default tool path.
-- **Missing default tool** — With the override unset and `current` absent, preview with `pryce apply pi-work --install --dry-run` and then run `pryce apply pi-work --install`. This also repairs the tool for an already published Profile. `Profile is already current.` can follow a successful installation when the existing Profile outputs already match. Confirm `Pi: ready` with `pryce show pi-work` and run the reported launcher with `--version`.
+- **Missing default tool** — With the override unset and `current` absent, preview with `pryce apply pi-work --install --dry-run` and then run `pryce apply pi-work --install`. This also repairs the tool for an already published Profile. Read the install or reuse result separately from publication and follow-up cleanup. Confirm readiness with `pryce show pi-work` and run the reported launcher with `--version`.
 - **Incomplete `current` or dangling symlink** — Repair the existing entry to restore a usable `bin/pi`, or move `<tools_dir>/pi/current` aside to let the missing-tool steps install a fresh copy. Pryce refuses to take over an occupied `current`. `clean` preserves tools and native roots.
 - **Installation path conflict** — Adjust the reported `tools_dir` or `bin_dir`, then rerun the preview. When an existing publication must move to another path, follow the recovery steps above with the original owning configuration first.
-- **Install failed** — Check Node, npm and the global proxy, then retry `apply --install`. A failed installation publishes neither a broken `current` nor a new launcher. Clearer install and repair feedback is planned for M1.5.
+- **Install failed** — Check Node, npm and the global proxy, then retry `apply --install`. A failed installation leaves existing tools and publications intact. If installation succeeded and publication failed, use the publication remedy. The installed tool can be reused.
 
 ## Choose a proxy
 
@@ -310,7 +364,7 @@ Candidates are tried in listed order. Use `http://host:port` for Pi and npm, wit
 
 A definition can also set `resolve_cmd` to a trusted absolute executable path, or an array starting with that path followed by literal arguments. The helper runs only during an actual launch or install after static candidates fail to yield a usable endpoint. It receives no inherited environment or stdin, and must exit successfully and print one valid endpoint on one line. Its stderr is discarded and its output stays out of Pi's protocol streams. Keep credentials out of the helper arguments and endpoint. Limits are 100 ms per TCP probe including DNS for static and helper-provided endpoints, 500 ms for the helper and one second for resolution overall. Exhausting the total budget returns an error and blocks direct fallback during launch or installation.
 
-`show` can report static TCP reachability and probe time. It marks an untried helper as pending only when the total budget has time left. An exhausted total budget is an error. A reachable port alone cannot verify proxy forwarding, authentication or model traffic. `apply --dry-run` validates without writes, probes, helpers or npm. Plain `apply` publishes the plan without probing. For T3, the proxy and credential environment depends on the [provider process](T3_CODE.md#network-and-process-environment).
+Named `pryce show pi-work` can check static TCP reachability and report timing when its source, ownership, project and publication checks are trustworthy. A confirmed unpublished Profile is eligible. From a project root, `pryce show pi-work --project .` checks the effective project proxy. A missing Pi executable or credential can appear alongside the proxy result. Known managed row or overlay damage stops probes. An untried helper is marked pending only while the probe budget has time left. Reachability alone cannot verify forwarding, authentication or model traffic. Listing and previews skip all probes. Diagnostics never run a proxy helper, Pi or npm. Plain `apply` publishes without probing. For T3, the proxy and credential environment depends on the [provider process](T3_CODE.md#network-and-process-environment).
 
 ## Start with the offline Starter
 
@@ -425,7 +479,7 @@ If publication inspection fails while ownership checks succeed, `show` keeps the
 
 Pryce retains the current and previous successful asset generations for Pi's reads after launch. Older copies become eligible for pruning. After clean or further asset publications, an already running Pi process may lose access to an older copy.
 
-If pruning fails after publication, `apply` exits nonzero and tells you the new Profile version is already active. It reports the cleanup error and keeps the expired generation registered for retry. `show` can report `Applied: current` alongside `Expired asset cleanup: pending`. Move each reported conflicting entry aside and rerun the same `apply` with the same inputs to finish cleanup without republishing. An `apply --dry-run` retry checks the cleanup without writing. Clear the expired generation before publishing another asset generation.
+If pruning fails after publication, the new version stays active and the expired generation remains registered. For an asset conflict, JSON reports `publication: "updated"`, `cleanup: "pending"` and `cleanup_failed`. A same-input retry or preview reports `publication: "current"` while the conflict persists. Move the reported entries aside and retry the same command. `apply --dry-run` checks without writing. After pruning, later publication, restore and project unregistration use the retained generations, including for capacity checks and rollback.
 
 Profile-wide `clean` removes only registered matching asset files, preserving native state, source assets and unrelated files. If a file was replaced, even with identical bytes, or cannot be inspected safely, clean preserves it and reports the path with a nonzero exit. It can still remove other matching outputs and keeps the record needed to retry. Move the reported file aside and rerun clean with the owning config and data paths. Preview with `clean --dry-run`. Project cleanup unregisters the exact overlay without removing shared assets.
 

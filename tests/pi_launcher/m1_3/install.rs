@@ -112,6 +112,40 @@ fn current(f: &Fixture) -> PathBuf {
     f.tools.join("pi/current")
 }
 
+#[test]
+fn json_reports_installation_reuse_and_publication_independently() {
+    let f = fixture();
+    let npm = Installer::new(&f);
+    let report = |args: &[&str], status, dry_run| {
+        let output = bounded(npm.apply(PROFILE).args(args).arg("--json"));
+        no_echo(&output, &[NPM_NOISE, REGISTRY]);
+        let report = json_report(&output, "apply", status, dry_run);
+        assert_eq!(report["profiles"].as_array().unwrap().len(), 1, "{report}");
+        report["profiles"][0].clone()
+    };
+    let before = snapshot(&f.sandbox.0);
+    let preview = report(&["--dry-run"], 0, true);
+    assert_eq!(preview["installation"], "would_install", "{preview}");
+    assert_eq!(preview["publication"], "would_publish", "{preview}");
+    assert_eq!(snapshot(&f.sandbox.0), before);
+
+    npm.mode("failure");
+    let failed = report(&[], 1, false);
+    assert_eq!(failed["installation"], "failed", "{failed}");
+    assert_no_publication(&f);
+
+    npm.mode("good");
+    let installed = report(&[], 0, false);
+    assert_eq!(installed["installation"], "installed", "{installed}");
+    assert_eq!(installed["publication"], "published", "{installed}");
+    let before = snapshot(&f.sandbox.0);
+    let reused = report(&[], 0, false);
+    assert_eq!(reused["installation"], "reused", "{reused}");
+    assert_eq!(reused["publication"], "current", "{reused}");
+    assert_eq!(npm.calls().len(), 2);
+    assert_eq!(snapshot(&f.sandbox.0), before);
+}
+
 fn assert_no_publication(f: &Fixture) {
     for path in [f.entry(), f.bin.join(LOCATOR), f.data.join(SPEC)] {
         absent(&path);
@@ -455,7 +489,7 @@ fn parallel_profiles_share_one_installation_and_recheck_under_lock() {
         thread::sleep(Duration::from_millis(20));
     }
     let mut second = Job::start(&mut npm.apply(OTHER));
-    wait_for_exclusive_lock(&mut second, current(&f).parent().unwrap());
+    second.wait_for_lock(current(&f).parent().unwrap(), Some("WRITE"));
     assert_eq!(
         npm.calls().len(),
         1,
@@ -471,30 +505,6 @@ fn parallel_profiles_share_one_installation_and_recheck_under_lock() {
         let output = bounded(&mut isolated(&f, f.bin.join(profile)));
         success(&output);
         assert_eq!(pairs(&output.stdout)["PRYCE_PROFILE"], profile);
-    }
-}
-
-fn wait_for_exclusive_lock(job: &mut Job, path: &Path) {
-    let pid = job.child.id().to_string();
-    let inode = fs::metadata(path).unwrap().ino().to_string();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let locks = fs::read_to_string("/proc/locks").unwrap();
-        if locks.lines().any(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            matches!(
-                fields.as_slice(),
-                [_, "->", "FLOCK", "ADVISORY", "WRITE", waiter, file, ..]
-                    if *waiter == pid && file.rsplit(':').next() == Some(inode.as_str())
-            )
-        }) {
-            return;
-        }
-        assert!(
-            job.child.try_wait().unwrap().is_none() && Instant::now() < deadline,
-            "Pryce did not wait for an exclusive lock on {path:?}"
-        );
-        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -519,7 +529,7 @@ fn install_rereads_paths_and_project_under_profile_lock() {
         assert!(String::from_utf8_lossy(&preview.stdout).contains("Would install Pi"));
         let mut job = Job::start(&mut apply());
         // An exclusive waiter has completed the earlier shared-lock preflight.
-        wait_for_exclusive_lock(&mut job, &profile_dir);
+        job.wait_for_lock(&profile_dir, Some("WRITE"));
         let expected = if change_paths {
             f.configured(&format!(
                 "data_dir = {:?}\ntools_dir = {:?}\nbin_dir = {:?}\n",
@@ -551,7 +561,7 @@ fn install_rechecks_occupied_current_under_tool_lock() {
     let guard = fs::File::open(tool).unwrap();
     guard.lock().unwrap();
     let mut job = Job::start(&mut npm.apply(PROFILE));
-    wait_for_exclusive_lock(&mut job, tool);
+    job.wait_for_lock(tool, Some("WRITE"));
     symlink("user-missing", &current).unwrap();
     let before = snapshot(&f.sandbox.0);
     drop(guard);
@@ -810,4 +820,48 @@ fn r2_install_refuses_direct_after_final_proxy_probe_exhausts_budget() {
     );
     assert_no_publication(&f);
     assert_budget(&output, &url);
+}
+
+#[test]
+fn json_install_proxy_runtime_failure_points_to_global_proxy_not_npm() {
+    let check = |f: &Fixture, npm: &Installer, secret_url: &str| {
+        let output = bounded(npm.apply(PROFILE).arg("--json"));
+        assert!(
+            npm.calls().is_empty(),
+            "npm ran on proxy failure: {output:?}"
+        );
+        assert_no_publication(f);
+        no_echo(&output, &[secret_url]);
+        let report = json_report(&output, "apply", 1, false);
+        assert_eq!(report["profiles"][0]["installation"], "failed", "{report}");
+        let issue = report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|issue| issue["code"] == "installation_failed" && issue["severity"] == "error")
+            .unwrap_or_else(|| panic!("missing installation_failed: {report}"));
+        let remedy = issue["remedy"].as_str().unwrap().to_ascii_lowercase();
+        assert!(
+            remedy.contains("proxy")
+                && (remedy.contains("global") || remedy.contains("l1/l2"))
+                && !remedy.contains("npm on path"),
+            "{report}"
+        );
+    };
+
+    let f = fixture();
+    let npm = Installer::new(&f);
+    let (_reserved, down) = closed_url();
+    f.configured(&format!(
+        "{LOCAL_TOML}[common]\nproxy = 'route'\n{}",
+        proxy_def("route", &down)
+    ));
+    check(&f, &npm, &down);
+
+    let f = fixture();
+    let npm = Installer::new(&f);
+    let slow = SlowProbe::new();
+    let url = slow.url();
+    local_proxy(&f, &slow_candidates(&url, 10));
+    check(&f, &npm, &url);
 }

@@ -1,6 +1,7 @@
 use crate::{
     Result,
     fs::{self, RegularFile},
+    report::{Checked, Reason},
     valid_name,
 };
 use std::{
@@ -12,20 +13,6 @@ use std::{
 
 pub type Selection = BTreeMap<String, Vec<String>>;
 pub type Files = BTreeMap<String, String>;
-
-pub struct SourceError {
-    pub message: String,
-    pub unreadable: bool,
-}
-
-impl From<String> for SourceError {
-    fn from(message: String) -> Self {
-        Self {
-            message,
-            unreadable: false,
-        }
-    }
-}
 
 const SIZE_ERROR: &str = "compiled assets exceed the size limit. Reduce their size or selection.";
 const STARTER: [(&str, &str); 3] = [
@@ -96,16 +83,9 @@ pub fn relative(kind: &str, id: &str) -> Result<String> {
     }
 }
 
-fn read(
-    config: &Path,
-    relative: &str,
-    remaining: &mut u64,
-) -> std::result::Result<Option<String>, SourceError> {
+fn read(config: &Path, relative: &str, remaining: &mut u64) -> Checked<Option<String>> {
     let path = config.join(relative);
-    let unreadable = |error| SourceError {
-        message: fs::error(relative, error),
-        unreadable: true,
-    };
+    let unreadable = |error| Reason::ConfigUnreadable.io(relative, error);
     let Some(dir) = fs::Dir::open(path.parent().unwrap(), false).map_err(unreadable)? else {
         return Ok(None);
     };
@@ -113,7 +93,7 @@ fn read(
         .map_err(unreadable)?
     {
         RegularFile::Missing => return Ok(None),
-        RegularFile::TooLarge => return Err(SIZE_ERROR.to_owned().into()),
+        RegularFile::TooLarge => return Err(Reason::CapacityExceeded.err(SIZE_ERROR)),
         RegularFile::Opened(file) => file,
     };
     let mut bytes = Vec::new();
@@ -122,7 +102,7 @@ fn read(
         .map_err(unreadable)?;
     *remaining = remaining
         .checked_sub(bytes.len() as u64)
-        .ok_or_else(|| SIZE_ERROR.to_owned())?;
+        .ok_or_else(|| Reason::CapacityExceeded.err(SIZE_ERROR))?;
     String::from_utf8(bytes)
         .ok()
         .filter(|text| {
@@ -131,21 +111,14 @@ fn read(
                 .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
         })
         .map(Some)
-        .ok_or_else(|| format!("{relative} must contain plain UTF-8 text").into())
+        .ok_or_else(|| {
+            Reason::ConfigInvalid.err(format!("{relative} must contain plain UTF-8 text"))
+        })
 }
 
-pub fn compile(config: &Path, selection: &Selection) -> Result<Files> {
-    read_sources(config, selection).map_err(|error| error.message)
-}
-
-pub fn read_sources(
-    config: &Path,
-    selection: &Selection,
-) -> std::result::Result<Files, SourceError> {
+pub fn read_sources(config: &Path, selection: &Selection) -> Checked<Files> {
     if selection.values().map(Vec::len).sum::<usize>() > 128 {
-        return Err("too many selected assets. Reduce the selection."
-            .to_owned()
-            .into());
+        return Err(Reason::ConfigInvalid.err("too many selected assets. Reduce the selection."));
     }
     let mut files = Files::new();
     let mut index = String::from(concat!(
@@ -159,15 +132,15 @@ pub fn read_sources(
     let mut remaining = fs::FILE_LIMIT;
     for (kind, ids) in selection {
         if !matches!(kind.as_str(), "skills" | "prompts" | "rules" | "playbooks") {
-            return Err("unknown asset category".to_owned().into());
+            return Err(Reason::ConfigInvalid.err("unknown asset category"));
         }
         for id in ids {
-            let path = relative(kind, id)?;
+            let path = relative(kind, id).map_err(|error| Reason::ConfigInvalid.err(error))?;
             if files.contains_key(&path) {
-                return Err(format!("{path} is selected more than once").into());
+                return Err(Reason::ConfigInvalid.err(format!("{path} is selected more than once")));
             }
-            let body =
-                read(config, &path, &mut remaining)?.ok_or_else(|| format!("{path} is missing"))?;
+            let body = read(config, &path, &mut remaining)?
+                .ok_or_else(|| Reason::ConfigInvalid.err(format!("{path} is missing")))?;
             if kind == "playbooks" {
                 writeln!(index, "- `../../../{path}`").expect("write to string");
                 let local = format!("playbooks/{id}.local.md");
@@ -182,7 +155,7 @@ pub fn read_sources(
         if let Some(body) = files.get_mut(*path) {
             remaining = remaining
                 .checked_sub(index.len() as u64)
-                .ok_or_else(|| SIZE_ERROR.to_owned())?;
+                .ok_or_else(|| Reason::CapacityExceeded.err(SIZE_ERROR))?;
             body.push_str(&index);
         }
     }

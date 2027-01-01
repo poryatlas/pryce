@@ -2,11 +2,6 @@ use super::*;
 
 const REBOUND_LAB: &str = "https://rebound.example.invalid/v1";
 
-fn identity(path: &Path) -> Value {
-    let metadata = fs::metadata(path).unwrap();
-    json!({"device": metadata.dev(), "inode": metadata.ino()})
-}
-
 fn stage_path(path: &Path, owner: &Value, kind: &str) -> PathBuf {
     let token = owner["publication"].as_str().unwrap();
     path.with_file_name(format!(".pryce-{token}-{kind}"))
@@ -17,8 +12,9 @@ fn rewind(path: &Path, saved: &Path, stage: &Path) {
     fs::rename(saved, path).unwrap();
 }
 
-fn interrupted_owner(next: &Value, prior: &Value) -> Value {
-    let mut owner = next.clone();
+pub(super) fn interrupted_owner(f: &Fixture, prior: &Value) -> Value {
+    let mut owner = v1_owner(f);
+    owner["publication"] = json!("1-2");
     owner["state"] = json!("publishing");
     owner["prior_spec"] = json!([prior["expected"], prior["outputs"]["spec"]]);
     owner
@@ -89,7 +85,7 @@ fn interrupted_update(native_renamed: bool) -> Interrupted {
     let spec = f.data.join(SPEC);
     let compiled = overlay(&f, PROFILE, &cwd);
     let owner_path = f.data.join(OWNER);
-    let prior = read_json(&owner_path);
+    let prior = v1_owner(&f);
 
     let saved_models = f.sandbox.join("previous models");
     let saved_spec = f.sandbox.join("previous spec");
@@ -104,9 +100,9 @@ fn interrupted_update(native_renamed: bool) -> Interrupted {
         "host = 'pi'\n[settings]\nmodel = 'review'\nmodels = ['work', 'fast', 'review']\n",
     );
     success(&run(apply_with_lab(&f).arg("--project").arg(&cwd)));
-    let mut owner = interrupted_owner(&read_json(&owner_path), &prior);
+    let mut owner = interrupted_owner(&f, &prior);
     owner["native_before"] = prior["expected"]["plan"].clone();
-    owner["native_stage"] = identity(&models);
+    owner["native_stage"] = file_receipt(&models);
 
     // At the receipt boundary, only the native file may have been renamed.
     let staged_models = stage_path(&models, &owner, "models.json");
@@ -209,6 +205,65 @@ fn ambiguous_native_receipt_refuses_to_write() {
 }
 
 #[test]
+fn v1_interrupted_same_provider_model_update_allows_republish_after_clean() {
+    let f = fixture();
+    configure_explicit(&f);
+    private_store(&f, OFFICE_KEY);
+    write(
+        &f.config.join(PROFILE_TOML),
+        "host = 'pi'\n[settings]\nmodel = 'work'\n",
+    );
+    success(&f.manage(&["apply", PROFILE]));
+    let models = native_state(&f.data).join("models.json");
+    let spec = f.data.join(SPEC);
+    let owner_path = f.data.join(OWNER);
+    let prior = v1_owner(&f);
+
+    let saved_models = f.sandbox.join("same-provider prev models");
+    let saved_spec = f.sandbox.join("same-provider prev spec");
+    fs::hard_link(&models, &saved_models).unwrap();
+    fs::hard_link(&spec, &saved_spec).unwrap();
+
+    // Update the SAME provider (office-gateway) to include both 'work' and 'fast'.
+    write(
+        &f.config.join(PROFILE_TOML),
+        "host = 'pi'\n[settings]\nmodel = 'work'\nmodels = ['work', 'fast']\n",
+    );
+    success(&f.manage(&["apply", PROFILE]));
+    let mut owner = interrupted_owner(&f, &prior);
+    owner["native_before"] = prior["expected"]["plan"].clone();
+    owner["native_stage"] = file_receipt(&models);
+
+    let staged_models = stage_path(&models, &owner, "models.json");
+    let staged_spec = stage_path(&spec, &owner, "launch-spec");
+    rewind(&models, &saved_models, &staged_models);
+    rewind(&spec, &saved_spec, &staged_spec);
+    write_json(&owner_path, &owner);
+
+    clean_interrupted(&f, &[staged_spec]);
+    let cleaned = read_json(&owner_path);
+    assert_eq!(cleaned["state"], "idle");
+    assert!(cleaned["native_before"].is_object());
+    assert!(cleaned["native_stage"].is_object());
+
+    // show, apply --dry-run and apply must all resolve the live old plan via native_plan().
+    success(&f.manage(&["show", PROFILE, "--json"]));
+    let before = snapshot(&f.sandbox.0);
+    success(&f.manage(&["apply", PROFILE, "--dry-run"]));
+    assert_eq!(snapshot(&f.sandbox.0), before);
+    success(&f.manage(&["apply", PROFILE]));
+    absent(&staged_models);
+    let live = read_json(&models);
+    assert_eq!(
+        live["providers"]["office-gateway"]["models"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
 fn clean_removes_the_overlay_indexed_only_by_the_prior_spec() {
     let f = fixture();
     let cwd = f.sandbox.join("unregistered project");
@@ -217,7 +272,7 @@ fn clean_removes_the_overlay_indexed_only_by_the_prior_spec() {
     let spec = f.data.join(SPEC);
     let compiled = overlay(&f, PROFILE, &cwd);
     let owner_path = f.data.join(OWNER);
-    let prior = read_json(&owner_path);
+    let prior = v1_owner(&f);
     let saved_spec = f.sandbox.join("previous spec");
     let saved_overlay = f.sandbox.join("previous overlay");
     fs::hard_link(&spec, &saved_spec).unwrap();
@@ -225,7 +280,7 @@ fn clean_removes_the_overlay_indexed_only_by_the_prior_spec() {
     success(&project(&f, &["clean", PROFILE], &cwd));
     absent(&compiled);
 
-    let owner = interrupted_owner(&read_json(&owner_path), &prior);
+    let owner = interrupted_owner(&f, &prior);
     let staged_spec = stage_path(&spec, &owner, "launch-spec");
     rewind(&spec, &saved_spec, &staged_spec);
     fs::rename(saved_overlay, &compiled).unwrap();

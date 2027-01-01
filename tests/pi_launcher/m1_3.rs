@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 #[path = "m1_3/install.rs"]
 mod install;
+#[path = "m1_5_diagnostics.rs"]
+mod m1_5;
 
 const LOCAL_PROFILE: &str = "profiles/pi-work.local.toml";
 const PROXY_KEYS: [&str; 9] = [
@@ -29,14 +31,14 @@ fi
 exec /usr/bin/env -0
 "#;
 
-struct Job {
+pub(super) struct Job {
     child: Child,
     capture: Sandbox,
     deadline: Instant,
 }
 
 impl Job {
-    fn start(command: &mut Command) -> Self {
+    pub(super) fn start(command: &mut Command) -> Self {
         let capture = Sandbox::new();
         let child = command
             .stdout(fs::File::create(capture.join("stdout")).unwrap())
@@ -50,7 +52,7 @@ impl Job {
         }
     }
 
-    fn finish(mut self) -> Output {
+    pub(super) fn finish(mut self) -> Output {
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return Output {
@@ -60,6 +62,31 @@ impl Job {
                 };
             }
             assert!(Instant::now() < self.deadline, "Pryce did not exit in 10 s");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub(super) fn wait_for_lock(&mut self, path: &Path, expected_mode: Option<&str>) {
+        let pid = self.child.id().to_string();
+        let inode = fs::metadata(path).unwrap().ino().to_string();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let locks = fs::read_to_string("/proc/locks").unwrap();
+            if locks.lines().any(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                matches!(
+                    fields.as_slice(),
+                    [_, "->", "FLOCK", "ADVISORY", mode, waiter, file, ..]
+                        if expected_mode.is_none_or(|expected| *mode == expected) && *waiter == pid
+                            && file.rsplit(':').next() == Some(inode.as_str())
+                )
+            }) {
+                return;
+            }
+            assert!(
+                self.child.try_wait().unwrap().is_none() && Instant::now() < deadline,
+                "Pryce did not wait for a {expected_mode:?} lock on {path:?}"
+            );
             thread::sleep(Duration::from_millis(10));
         }
     }
@@ -913,7 +940,7 @@ fn r2_show_probes_only_the_effective_l6_proxy() {
     base.untouched();
 }
 
-fn watch_reads(paths: &[PathBuf]) -> std::os::fd::OwnedFd {
+pub(super) fn watch_reads(paths: &[PathBuf]) -> std::os::fd::OwnedFd {
     use std::ffi::{CString, c_char, c_int};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
@@ -937,7 +964,7 @@ fn watch_reads(paths: &[PathBuf]) -> std::os::fd::OwnedFd {
     watch
 }
 
-fn assert_unread(watch: &std::os::fd::OwnedFd) {
+pub(super) fn assert_unread(watch: &std::os::fd::OwnedFd) {
     use std::ffi::{c_int, c_short, c_ulong};
     use std::os::fd::AsRawFd;
 
@@ -1036,7 +1063,7 @@ resolve_cmd = [{helper:?}, {marker:?}]
     let mut watched = vec![secret, auth, models];
     let (applied, status, primary, detail) = match case {
         Interrupted | InvalidProxy | InvalidProject => {
-            mark_publishing(&owner);
+            mark_v1_publishing(&f);
             let (status, detail) = match case {
                 InvalidProxy => {
                     f.configured(&config(&invalid_url, &f.bin));

@@ -38,6 +38,10 @@ pub fn id(root: &Path) -> String {
     format!("{hash:016x}")
 }
 
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub fn canonical(path: &Path, allow_missing: bool) -> Result<PathBuf> {
     match std::fs::canonicalize(path) {
         Ok(root) if root.is_dir() && root.to_str().is_some() => Ok(root),

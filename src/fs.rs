@@ -273,20 +273,19 @@ pub fn executable(path: &Path) -> bool {
 }
 
 pub fn publish_file(from: &Path, to: &Path) -> io::Result<()> {
+    rename(from, to, 1)
+}
+
+pub fn exchange(from: &Path, to: &Path) -> io::Result<()> {
+    rename(from, to, 2)
+}
+
+fn rename(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     const AT_FDCWD: c_int = -100;
-    const RENAME_NOREPLACE: u32 = 1;
     let from = cpath(from)?;
     let to = cpath(to)?;
-    // Both paths remain valid for the call. Linux refuses an occupied destination.
-    let result = unsafe {
-        renameat2(
-            AT_FDCWD,
-            from.as_ptr(),
-            AT_FDCWD,
-            to.as_ptr(),
-            RENAME_NOREPLACE,
-        )
-    };
+    // Both paths remain valid for the call.
+    let result = unsafe { renameat2(AT_FDCWD, from.as_ptr(), AT_FDCWD, to.as_ptr(), flags) };
     if result == 0 {
         Ok(())
     } else {

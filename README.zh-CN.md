@@ -28,7 +28,9 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · 卡吉雪夜石台上，坐轮椅的古柳老人靛蓝木刻剪影持杖驱动三具半透明冰雕（姐姐蓝与弟弟银追逐蹦跳的信使鸟冰雕），身旁卧着冰霜换色小山猪">
 </p>
 
-> **M1.4 开发版** — Linux 和 WSL2 上的 Pi Profile 新增离线 Starter、被动资产和受限的单模型兼容设置。在 WSL2 x86_64 上验证了仅用 Pryce 二进制启用 Starter、通过 Pi RPC 使用项目资产和原生 MCP，以及独立的 T3 Code 回环 RPC 会话。另用两轮合成设置审计检验了只读指导流程。[M1.4 验证记录](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings)。
+> **M1.5 开发候选版** — Linux 和 WSL2 上的 Pi Profile 新增只读列举、诊断、JSON 报告及单 Profile 恢复。本候选版通过了 216 项本地离线测试、另行执行的 14 项故障注入检查，以及 WSL2 x86_64 上隔离的 Pi 和 T3 Code 实测。本次验证未运行远端 CI。[M1.5 验证记录](docs/ROADMAP.md#m15--diagnose-recover-and-release)。
+>
+> M1.4 在 WSL2 x86_64 上验证了仅用 Pryce 二进制启用 Starter、通过 Pi RPC 使用项目资产和原生 MCP，以及独立的 T3 Code 回环 RPC 会话。另用两轮合成设置审计检验了只读指导流程。[M1.4 验证记录](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings)。
 >
 > M1.3 在 WSL2 x86_64 上验证了经配置的代理从官方 npm registry 安装 Pi、经具名回环 HTTP 代理发送合成模型请求、并发直连 Pi RPC，以及独立的 T3 Code 回环 RPC。M1.3 验证未覆盖原生 Linux、ARM64 运行、远端 CI、外部云模型流量及 Pi 模型流量的 HTTPS CONNECT。[M1.3 验证记录](docs/ROADMAP.md#m13--handle-network-setup-and-installation)。
 >
@@ -48,15 +50,15 @@ cargo run --locked -- --help
 cargo test --locked
 ```
 
-开发版版本为 `pryce 0.1.0-dev`。直接运行 `pryce` 也会显示帮助。
+开发版版本为 `pryce 0.1.0-dev`。直接运行 `pryce` 或 `pryce show` 可只读列举 Profile。
 
 ## 启动第一个 Pi Profile
 
 先构建 Pryce，再选择使用已有 Pi 或新安装。示例使用临时 HOME 和新配置进行冒烟测试。日常使用和登录请使用平时的 HOME 和持久目录。[首个 Profile 的完整步骤](docs/CONFIG.md#start-with-one-native-profile)。
 
-`init pi-work --host pi --no-input` 补齐缺失的配置文件。`show pi-work` 分别报告配置有效性、发布状态和可执行文件是否就绪。`apply pi-work --dry-run` 只读预览发布，`apply pi-work` 发布启动入口。用 `clean pi-work --dry-run` 预览清理。四条命令均可在子命令前后加 `--config-dir <path>`。详见[目录覆盖和 Pi 查找规则](docs/CONFIG.md#m11-configuration-and-recovery)。
+`init pi-work --host pi --no-input` 补齐缺失的配置文件。`show pi-work` 分别报告配置、发布、就绪与恢复状态，并为阻断项提供修复建议。`apply pi-work --dry-run` 只读预览发布，`apply pi-work` 发布启动入口。管理命令均可在子命令前后加 `--config-dir <path>`。[目录覆盖和 Pi 查找规则](docs/CONFIG.md#m11-configuration-and-recovery)。
 
-发布检查失败时，`show` 只验证源配置及指定项目。源配置通过验证时报告 `valid`，有误时报告 `invalid`，证据不足时报告 `unknown`。归属错误优先。此时跳过凭据读取和代理探测，并以非零状态退出。[恢复步骤](docs/CONFIG.md#recover-and-republish)。
+使用原生登录时，可运行具名 `show` 提供的已核实登录命令，再在 Pi 内输入 `/login`。脚本可给管理命令或列举加 `--json`。失败时 stdout 也只输出一个带版本的对象，stderr 为空。报告省略凭据和环境变量值，可能包含本地路径。[登录和 JSON 报告](docs/CONFIG.md#inspect-a-profile-and-sign-in)。
 
 `--config-dir`、`PRYCE_CONFIG_DIR` 和 `PRYCE_DATA_DIR` 中的相对路径以调用管理命令时的工作目录为基准。`config.local.toml` 中 `data_dir`、`tools_dir`、`bin_dir` 和 `[hosts.pi] executable` 的相对路径以配置目录为基准。两种情况下，`~` 均按 `HOME` 展开。
 
@@ -66,11 +68,11 @@ cargo test --locked
 
 ## 安装 Pi 或选择代理
 
-运行 `pryce apply pi-work --install` 可通过隔离的 npm 前缀安装缺失的默认 Pi。确保 `PATH` 中有 `node` 和 `npm`（Pi 1.12.0 要求 Node.js 22.19+）。Pryce 会复用已有可用的 Pi。可执行文件覆盖路径无效时先修正配置。`<tools_dir>/pi/current` 损坏时先修复或移走，再重试。修复后，`Profile is already current.` 描述的是 Profile 的发布状态。运行 `pryce show pi-work` 确认 `Pi: ready`，再用报告中的启动入口执行 `--version`。`clean` 保留工具和原生状态。[安装步骤](docs/CONFIG.md#install-pi-with-pryce)。
+运行 `pryce apply pi-work --install` 可通过隔离的 npm 前缀安装缺失的默认 Pi。确保 `PATH` 中有 `node` 和 `npm`（Pi 1.12.0 要求 Node.js 22.19+）。Pryce 分别报告工具安装或复用、发布与后续清理结果。可执行文件覆盖路径无效时先修正配置。`<tools_dir>/pi/current` 损坏时先修复或移走，再重试。运行 `pryce show pi-work` 检查就绪状态，再用报告中的启动入口执行 `--version`。[安装步骤](docs/CONFIG.md#install-pi-with-pryce)。
 
 新装时，`<tools_dir>/pi` 必须位于 `data_dir` 下 `roots`、`compiled` 和 `profiles` 三棵受管树之外，项目 `overlay.json` 路径也受保护。`bin_dir = "<tools_dir>/pi"` 可用于 `pi-work` 等不冲突的启动入口，此时入口与 `current` 同级。Pryce 在 Profile 锁内复验配置和发布状态，在工具锁内复验安装目标。若报告冲突，调整 `tools_dir` 或 `bin_dir` 后重新运行 `apply pi-work --install --dry-run`。
 
-Pi 默认继承调用进程的代理设置。可用 `off` 清除代理，或配置具名 HTTP 代理。项目本地配置可选择已定义的代理或 `off`。启动入口在 `PATH` 中时，`PRYCE_PROXY=off pi-work --version` 只覆盖本次启动。npm 使用全局代理策略。代理解析耗尽一秒总预算时报错，启动和安装均不会回退到直连。`show` 可检查静态候选的 TCP 可达性，预览不探测、不安装。TCP 可达无法验证 Provider 流量。[代理配置示例](docs/CONFIG.md#choose-a-proxy)。
+Pi 默认继承调用进程的代理设置。可用 `off` 清除代理，或配置具名 HTTP 代理。项目本地配置可选择已定义的代理或 `off`。启动入口在 `PATH` 中时，`PRYCE_PROXY=off pi-work --version` 只覆盖本次启动。npm 使用全局代理策略。代理解析耗尽一秒总预算后，启动和安装均不会回退到直连。Profile 和项目检查通过时，即使 Pi 或凭据不可用，具名 `show` 仍可检查生效代理的静态 TCP 可达性。列举和预览均不探测。TCP 可达无法验证 Provider 流量。[代理配置示例](docs/CONFIG.md#choose-a-proxy)。
 
 ## 添加 Starter 资产
 
@@ -90,13 +92,13 @@ pryce apply pi-work
 
 ## 清理与恢复
 
-- 路径固定时，配置或选中资产的变更可直接用 `apply` 发布。移动已发布路径前、发布中断后，或修复缺失的受管 Pi provider 条目时，先用原配置清理整个 Profile，再重新发布。`clean` 保留原生运行目录、源资产和归属记录。[恢复步骤](docs/CONFIG.md#recover-and-republish)。
-- 项目覆盖文件缺失或过期时，执行启动入口报错中给出的发布命令。`clean --project .` 只注销该根目录的登记，遇到冲突会保留原文件和登记。清理整个 Profile 时仍会移除其他匹配产物，并保留冲突记录。先移走报错所指的覆盖文件，再执行同一条清理命令，然后重新发布。[项目恢复步骤](docs/CONFIG.md#check-what-will-actually-run)。
+- `show` 提示可撤销或发布已中断时，先运行 `pryce apply pi-work --restore --dry-run`，再去掉 `--dry-run` 执行。主动撤销只能使用一次。清理或注销中断时，重跑原清理命令。若必需的 v2 快照缺失或被替换，请保留现场并按报告处理，不要运行 `clean`。无恢复意图记录的旧版 v1 中断需清理后重新发布。[恢复步骤及 v1 兼容边界](docs/CONFIG.md#recover-and-republish)。
+- 用 `pryce clean pi-work --dry-run` 预览清理。移动已发布路径前，按原登记清理。若能确认全部受管产物均已缺失，全量清理仍可重置可信发布，之后可重新 `apply`。全量清理撤销恢复资格，保留工具、配置及原生 `roots/` 下的登录和会话。`clean --project .` 只注销该根目录的登记，并使含该登记的快照失去恢复资格。遇到替换文件冲突时，保留文件并按报告处理。[清理与恢复](docs/CONFIG.md#recover-and-republish) · [项目恢复步骤](docs/CONFIG.md#check-what-will-actually-run)。
 - 若 `apply` 报告新版 Profile 已生效、过期资产清理失败，移走报错所指的冲突项，再重跑同一条 `apply`。`show` 会提示清理待完成。输入未变时，重试会保留当前发布。[资产容量与清理](docs/CONFIG.md#asset-capacity-and-cleanup)。
 
 ## 后续计划
 
-统一 `show` 诊断、安装反馈、JSON 输出、裸命令列举及快照恢复计划于 M1.5。Rust 宿主适配器仅限 `pi`、`omp` 和 `dsh`，P0 保留四个管理命令。P0 生产 Rust 目标为 7,000 行，硬上限为 8,000 行。M1.4 实测 4,878 行，阶段硬上限为 5,000 行。可选观测属于后续里程碑，单独计入其预算。[生产代码预算](docs/DESIGN.md#production-budget)。
+Rust 宿主适配器仅限 `pi`、`omp` 和 `dsh`，P0 保留四个管理命令。M1.5 生产 Rust 硬上限为 7,750 行，达到 6,200 行时复核。M2 前审查精简方案，为后续宿主和平台留出空间。P0 目标为 7,000 行，硬上限为 8,000 行。可选观测属于后续里程碑，单独计入其预算。[生产代码预算](docs/DESIGN.md#production-budget)。
 
 ## 文档索引
 

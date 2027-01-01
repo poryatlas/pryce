@@ -4,7 +4,7 @@
 
 ## Use the Pi launcher
 
-On the Linux or WSL2 system running Pi for T3, follow the publication steps for `pi-work` using your usual HOME and persistent directories. Keep the `pi-work` filename on the launcher path. The symlink name selects the Profile, and the adjacent locator points to the published spec. [Profile walkthrough](CONFIG.md#start-with-one-native-profile).
+On the Linux or WSL2 system running Pi for T3, follow the publication steps for `pi-work` using your usual HOME and persistent directories. Run `pryce show pi-work` there to check readiness and get the absolute launcher path. Keep the `pi-work` filename on that path. The symlink name selects the Profile, and the adjacent locator points to the published spec. [Profile walkthrough](CONFIG.md#start-with-one-native-profile).
 
 In **Settings → Providers**, set the managed Pi instance's **Command** to that absolute launcher path. For WSL2, use the path inside the selected distribution. Leave execution mode, session selection and transport arguments to T3. The launcher reads its published paths without shell initialization and uses Unix `exec` to preserve Pi's protocol streams. Pryce leaves T3 settings under your control. [T3 installation](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md) · [Pi provider setup](https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-pi.md).
 
@@ -20,11 +20,13 @@ The same registration can narrow the Profile's published Skills, Prompts and Rul
 
 The launcher supplies the published initial model and provider when one is configured. For that mode, remove caller overrides of `--provider`, `--model`, `--models` and `--api-key` before the argument separator `--`. The launcher always reserves `--agent-dir` before that separator. Keep T3's mode, session and transport arguments. Pi handles subsequent model switching and session restores.
 
-An explicit `key_env` reference must be available to both the management command and the T3-launched process. A private `secrets.toml` in the owning config directory is another supported source. For routine native login, launch the Profile from your usual HOME so Pi saves the login in the same Profile root. [Account setup and recovery](CONFIG.md#choose-native-or-explicit-authentication).
+An explicit `key_env` reference must be available to both the management command and the T3-launched process. A private `secrets.toml` in the owning config directory is another supported source. For native login, use the verified login command from `pryce show pi-work` when available, then enter `/login` in Pi. Pi saves the login in the same Profile root used by T3. [Native sign-in](CONFIG.md#inspect-a-profile-and-sign-in).
 
 In the M1.2 check on WSL2 x86_64, a fresh private T3 Code 0.1.18 instance launched Pi 1.12.0 through `pi-work`. Pryce generated `models.json` for a synthetic `mode = "secret"` account. T3 reported `ready` and `authenticated`, discovered one concrete model and received the expected fixed streaming reply on the first request in a fresh Pi RPC session. Clean preserved one session history file and the native model file. The test ports were closed. The run used an isolated loopback endpoint with synthetic credentials and left user provider settings untouched. The concurrent direct Pi RPC check was a separate M1.2 run. [M1.2 verification record](ROADMAP.md#m12--isolate-accounts-and-concurrent-projects).
 
 In a separate M1.4 run on WSL2 x86_64, an isolated T3 Code 0.1.18 instance launched Pi 1.12.0 through Pryce. T3 reported `ready` and `authenticated`, discovered one synthetic model and received the fixed reply on the first request in a fresh native Pi RPC session. Clean preserved the native model file and session history, and test ports were closed. This run covered discovery, RPC and cleanup. The M1.4 asset checks used direct Pi RPC through Pryce. [M1.4 verification record](ROADMAP.md#m14--load-assets-and-check-t3-code-settings).
+
+In the M1.5 check on WSL2 x86_64, isolated T3 Code 0.1.18 launched Pi 1.12.0 through the absolute Profile launcher. T3 reported `ready` and `authenticated` with a synthetic binding, discovered one model and received the expected loopback reply on the first request of a fresh Pi RPC session. Clean preserved native session history, and the test listeners were closed. [M1.5 verification record](ROADMAP.md#m15--diagnose-recover-and-release).
 
 ### Network and process environment
 
@@ -32,7 +34,7 @@ Prepare Pi and run any `apply --install` on the Linux or WSL2 system running the
 
 For a Profile that should always use a named proxy, add `proxy = "worknet"` under `[settings]` in `profiles/pi-work.local.toml`, using a [defined proxy](CONFIG.md#choose-a-proxy), then run `pryce apply pi-work` and refresh any stale project overlays. A local registered project can select a different name or `off`. The launcher applies the policy inside Pi's process environment. `inherit` keeps the effective T3 provider variables, and `off` clears them for Pi. `PRYCE_PROXY` overrides a single launch when supplied to that process. A persistent provider setting for this variable would override every launch inheriting it.
 
-Pryce's policy covers the launched Pi process and, under the global policy, its isolated npm installer. T3's service, other providers and their connections use their own settings. Proxy endpoints in the plan must be reachable from the system running Pi. `show` can check static TCP reachability there. Verify forwarding and authentication with a fresh launch when you need to check actual model traffic. [Proxy selection and diagnostics](CONFIG.md#choose-a-proxy).
+Pryce's policy covers the launched Pi process and, under the global policy, its isolated npm installer. T3's service, other providers and their connections use their own settings. On the server running Pi, use `pryce show pi-work` to check the effective proxy's static TCP reachability. For a project, run `pryce show pi-work --project .` at its root. The diagnostic can report a proxy result alongside Pi or credential errors when the Profile and project checks pass. Verify forwarding and authentication with a fresh launch when you need to check actual model traffic. [Proxy selection and diagnostics](CONFIG.md#choose-a-proxy).
 
 ## Audit provider settings with Markdown
 

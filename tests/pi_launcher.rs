@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use serde_json::{Value, json};
+
 #[path = "pi_launcher/m1_2.rs"]
 mod m1_2;
 #[path = "pi_launcher/m1_3.rs"]
@@ -232,15 +234,40 @@ fn json_scalar<'a>(document: &'a str, field: &str, expected: &str) -> &'a str {
     value
 }
 
-fn mark_publishing(owner: &Path) -> String {
-    let record = fs::read_to_string(owner).unwrap();
-    let published = "\"published\"";
-    let value = json_scalar(&record, "state", published);
-    let offset = record.len() - value.len();
-    let mut interrupted = record;
-    interrupted.replace_range(offset..offset + published.len(), "\"publishing\"");
-    write(owner, &interrupted);
-    interrupted
+fn file_receipt(path: &Path) -> Value {
+    let metadata = fs::symlink_metadata(path).unwrap();
+    json!({"device": metadata.dev(), "inode": metadata.ino()})
+}
+
+fn v1_owner(fixture: &Fixture) -> Value {
+    // These fixtures have no compiled assets. The spec, locator, and project
+    // receipts retain their v1 layout even when a new apply writes a v2 owner.
+    let spec: Value = serde_json::from_slice(&fs::read(fixture.data.join(SPEC)).unwrap()).unwrap();
+    assert_eq!(spec["version"], 1);
+    assert!(spec["plan"].get("assets").is_none());
+    json!({
+        "version": 1,
+        "host": "pi",
+        "profile": PROFILE,
+        "config_dir": spec["config_dir"],
+        "state": "published",
+        "expected": spec,
+        "root_id": file_receipt(&fixture.data.join(ROOT)),
+        "outputs": {
+            "spec": file_receipt(&fixture.data.join(SPEC)),
+            "launcher": file_receipt(&fixture.entry()),
+            "locator": file_receipt(&fixture.bin.join(LOCATOR)),
+        },
+        "publication": "1-1",
+    })
+}
+
+fn mark_v1_publishing(fixture: &Fixture) -> String {
+    let mut owner = v1_owner(fixture);
+    owner["state"] = json!("publishing");
+    let record = serde_json::to_string_pretty(&owner).unwrap();
+    write(&fixture.data.join(OWNER), &record);
+    record
 }
 
 fn native_state(data: &Path) -> PathBuf {
@@ -249,6 +276,36 @@ fn native_state(data: &Path) -> PathBuf {
     write(&root.join("settings.json"), r#"{"theme":"dark"}"#);
     write(&root.join("sessions/session.jsonl"), "fixture history\n");
     root
+}
+
+fn json_report(output: &Output, command: &str, status: i32, dry_run: bool) -> Value {
+    assert_eq!(output.status.code(), Some(status), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("expected one JSON report: {error}: {output:?}"));
+    assert_eq!(report["schema_version"], 1, "{report}");
+    assert_eq!(
+        report["pryce_version"],
+        env!("CARGO_PKG_VERSION"),
+        "{report}"
+    );
+    assert_eq!(report["command"], command, "{report}");
+    assert_eq!(report["dry_run"], dry_run, "{report}");
+    assert_eq!(report["ok"], status == 0, "{report}");
+    assert!(report["profiles"].is_array(), "{report}");
+    let issues = report["issues"].as_array().unwrap();
+    assert!(status == 0 || !issues.is_empty(), "{report}");
+    for issue in issues {
+        for field in ["code", "severity", "remedy"] {
+            assert!(
+                issue[field]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                "missing {field}: {issue}"
+            );
+        }
+    }
+    report
 }
 
 #[test]
@@ -597,7 +654,7 @@ fn interrupted_publication_requires_clean_and_preserves_native_state() {
         let root = native_state(&fixture.data);
         let native_before = snapshot(&root);
         let owner = fixture.data.join(OWNER);
-        let interrupted = mark_publishing(&owner);
+        let interrupted = mark_v1_publishing(&fixture);
         if missing_count == 1 {
             failure(&run(&mut fixture.sandbox.command(fixture.entry())));
         }
@@ -614,6 +671,17 @@ fn interrupted_publication_requires_clean_and_preserves_native_state() {
         assert_eq!(fs::read_to_string(&owner).unwrap(), interrupted);
         for path in &artifacts[..missing_count] {
             absent(path);
+        }
+        let before = snapshot(&fixture.sandbox.0);
+        for args in [
+            &["apply", PROFILE, "--restore", "--dry-run"][..],
+            &["apply", PROFILE, "--restore"][..],
+        ] {
+            let output = fixture.manage(args);
+            failure(&output);
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("clean"));
+            assert_eq!(snapshot(&fixture.sandbox.0), before);
         }
         for _ in 0..2 {
             success(&fixture.manage(&["clean", PROFILE]));
@@ -723,7 +791,7 @@ fn show_reports_config_publication_and_pi_readiness_without_writing() {
     write(&locator, "user replacement\n");
     expect(1, "unknown", "ready");
     fs::rename(original, locator).unwrap();
-    mark_publishing(&fixture.data.join(OWNER));
+    mark_v1_publishing(&fixture);
     expect(1, "unknown", "ready");
 }
 
@@ -889,14 +957,22 @@ fn cli_misuse_exits_two_before_writing() {
         &["init", PROFILE, "--host"],
         &["init", PROFILE, "--host", "omp"],
         &["init", PROFILE, "--host", PRIVATE_FIXTURE_VALUE],
-        &["show", PROFILE, "--json"],
         &["show", PROFILE, "--install"],
         &["apply", PROFILE, "--install", "--install"],
         &["init", PROFILE, "--host", "pi", "--starter", "--starter"],
         &["show", PROFILE, "--starter"],
         &["apply", PROFILE, "--starter"],
         &["clean", PROFILE, "--starter"],
-        &["apply", PROFILE, "--restore"],
+        &["show", PROFILE, "--restore"],
+        &["apply", PROFILE, "--restore", "--restore"],
+        &["apply", PROFILE, "--restore", "--install"],
+        &[
+            "apply",
+            PROFILE,
+            "--restore",
+            "--project",
+            PRIVATE_FIXTURE_VALUE,
+        ],
         &["show", PROFILE, "--project"],
         &[
             "init",
@@ -906,7 +982,9 @@ fn cli_misuse_exits_two_before_writing() {
             "--project",
             PRIVATE_FIXTURE_VALUE,
         ],
-        &["show"],
+        &["show", "--project", PRIVATE_FIXTURE_VALUE],
+        &["apply", "--restore"],
+        &["init", "--host", "pi"],
         &["clean"],
     ] {
         let result = fixture.manage(args);

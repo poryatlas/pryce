@@ -20,17 +20,24 @@ fn version_matches_package() {
 }
 
 #[test]
-fn bare_invocation_shows_available_options() {
+fn explicit_help_shows_available_options() {
     let help = pryce(&["--help"]);
-    let bare = pryce(&[]);
-    assert!(help.status.success() && bare.status.success());
-    assert!(help.stderr.is_empty() && bare.stderr.is_empty());
-    assert_eq!(bare.stdout, help.stdout);
+    assert!(help.status.success());
+    assert!(help.stderr.is_empty());
     assert!(
         String::from_utf8(help.stdout)
             .unwrap()
             .contains("--version")
     );
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn bare_invocation_shows_help_without_linux_profile_management() {
+    let bare = pryce(&[]);
+    assert!(bare.status.success());
+    assert!(bare.stderr.is_empty());
+    assert_eq!(bare.stdout, pryce(&["--help"]).stdout);
 }
 
 #[test]
@@ -64,12 +71,14 @@ mod linux {
         let help = String::from_utf8(pryce(&["--help"]).stdout).unwrap();
         for option in [
             "init <profile> --host pi",
-            "show <profile>",
+            "pryce show",
             "apply <profile> [--dry-run]",
             "clean <profile> [--dry-run]",
             "--no-input",
             "--starter",
             "--config-dir <path>",
+            "--json",
+            "--restore",
             "<tools_dir>/pi/current/bin/pi",
             "Run clean before",
         ] {

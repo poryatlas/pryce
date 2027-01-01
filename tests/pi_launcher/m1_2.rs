@@ -1,5 +1,7 @@
 #[path = "m1_2_interrupt.rs"]
 mod interrupt;
+#[path = "m1_5_recovery.rs"]
+mod m1_5;
 
 use super::*;
 use serde_json::{Value, json};
@@ -185,7 +187,7 @@ fn project_id(path: &Path) -> String {
     format!("{hash:016x}")
 }
 
-fn overlay(fixture: &Fixture, profile: &str, cwd: &Path) -> PathBuf {
+pub(super) fn overlay(fixture: &Fixture, profile: &str, cwd: &Path) -> PathBuf {
     fixture.data.join(format!(
         "compiled/projects/{}/{profile}/overlay.json",
         project_id(cwd)
@@ -570,6 +572,70 @@ fn required_private_secret_optional_env_and_unused_account_are_distinct() {
     fs::remove_file(store).unwrap();
     assert_rejected(&f, launch(&f, PROFILE, &f.sandbox.0));
     check_published_credentials(&f);
+}
+
+#[test]
+fn list_cannot_call_a_publication_outdated_from_an_unchecked_optional_account() {
+    use crate::m1_3::{assert_unread, watch_reads};
+
+    let f = fixture();
+    configure_explicit(&f);
+    let store = private_store(&f, OFFICE_KEY);
+    success(&f.manage(&["apply", PROFILE]));
+    let root = native_state(&f.data);
+    let models = root.join("models.json");
+    assert!(read_json(&models)["providers"].get("lab-gateway").is_none());
+    let before = snapshot(&f.sandbox.0);
+    let watched = watch_reads(&[store, root.join("auth.json"), models]);
+    let output = f.manage(&["show", "--json"]);
+    assert_unread(&watched);
+    let report = json_report(&output, "list", 0, false);
+    let row = &report["profiles"][0];
+    assert_eq!(row["name"], PROFILE, "{report}");
+    assert_eq!(row["config"], "valid", "{report}");
+    assert_eq!(row["applied"], "unknown", "{report}");
+    assert_eq!(row["credentials"], "not_checked", "{report}");
+    assert!(
+        report["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|issue| issue["code"] != "publication_outdated"),
+        "{report}"
+    );
+    no_credentials(&output.stdout);
+    assert_eq!(snapshot(&f.sandbox.0), before);
+}
+
+#[test]
+fn clean_leaves_an_idle_account_optional_when_its_credential_is_missing() {
+    let f = fixture();
+    configure_explicit(&f);
+    private_store(&f, OFFICE_KEY);
+    success(&run(
+        management(&f, &["apply", PROFILE]).env("LAB_API_KEY", LAB_KEY)
+    ));
+    let models = f.data.join(ROOT).join("models.json");
+    assert!(read_json(&models)["providers"].get("lab-gateway").is_some());
+    let show = || f.manage(&["show", PROFILE, "--json"]);
+    let output = show();
+    let report = json_report(&output, "show", 1, false);
+    assert_eq!(report["profiles"][0]["applied"], "current", "{report}");
+    assert_eq!(
+        report["profiles"][0]["credentials"], "unavailable",
+        "{report}"
+    );
+
+    success(&f.manage(&["clean", PROFILE]));
+    let before = snapshot(&f.sandbox.0);
+    let output = show();
+    let report = json_report(&output, "show", 0, false);
+    let row = &report["profiles"][0];
+    assert_eq!(row["config"], "valid", "{report}");
+    assert_eq!(row["applied"], "missing", "{report}");
+    assert_eq!(row["credentials"], "ready", "{report}");
+    no_credentials(&output.stdout);
+    assert_eq!(snapshot(&f.sandbox.0), before);
 }
 
 #[test]
@@ -1229,6 +1295,7 @@ fn interruption_after_replacement_keeps_delivered_provider_identity() {
     success(&f.manage(&["apply", PROFILE]));
     let root = native_state(&f.data);
     let models = root.join("models.json");
+    let prior = v1_owner(&f);
     write(
         &f.config.join(PROFILE_TOML),
         "host = 'pi'\n[settings]\nmodel = 'fast'\n",
@@ -1242,7 +1309,10 @@ fn interruption_after_replacement_keeps_delivered_provider_identity() {
 
     // Keep the actual newly published row and its inode while simulating
     // interrupted publication of the launcher, as in the M1.1 fixture.
-    mark_publishing(&f.data.join(OWNER));
+    write_json(
+        &f.data.join(OWNER),
+        &interrupt::interrupted_owner(&f, &prior),
+    );
     fs::remove_file(f.bin.join(LOCATOR)).unwrap();
     assert_rejected(&f, launch(&f, PROFILE, &f.sandbox.0));
     let native_before = snapshot(&root);
@@ -1427,7 +1497,7 @@ fn replaced_overlay_diagnostics_keep_registration_and_replacement() {
 
 // Decode literal shell words as data. Refuse substitutions, expansion and
 // operators instead of evaluating the printed command in a shell.
-fn literal_shell_words(command: &str) -> Vec<String> {
+pub(super) fn literal_shell_words(command: &str) -> Vec<String> {
     let mut input = command.chars().peekable();
     let mut words = Vec::new();
     while input.peek().is_some() {

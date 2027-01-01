@@ -28,7 +28,9 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · Prussian-indigo woodblock silhouette of wheelchair-bound Pryce animating three translucent ice sculptures (older sister Blue and younger brother Silver chasing an ice Delibird) beside a frost-colored Swinub">
 </p>
 
-> **M1.4 development build** — Pi Profiles on Linux and WSL2 add an offline Starter, passive assets and limited per-model compatibility. WSL2 x86_64 checks exercised Starter from the standalone Pryce binary, project assets and native MCP through Pi RPC, and a separate T3 Code loopback RPC session. A two-round synthetic settings audit checked the read-only guidance. [M1.4 verification record](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings).
+> **M1.5 development candidate** — Linux and WSL2 Pi Profiles gain read-only listing, diagnostics, JSON reports and single-Profile recovery. The candidate passed 216 local offline tests, 14 separate fault-injection checks and isolated WSL2 x86_64 runs with Pi and T3 Code. Remote CI was outside this verification. [M1.5 verification record](docs/ROADMAP.md#m15--diagnose-recover-and-release).
+>
+> M1.4 WSL2 x86_64 checks covered the binary-only Starter, project assets and native MCP through Pi RPC, and a separate T3 Code loopback RPC session. A two-round synthetic settings audit exercised the read-only guidance. [M1.4 verification record](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings).
 >
 > M1.3 WSL2 x86_64 checks covered installation from the official npm registry through a configured proxy, a synthetic Pi model request through a named loopback HTTP proxy, concurrent direct Pi RPC and a separate T3 Code loopback RPC run. Native Linux, ARM64 execution, remote CI, external cloud model traffic and HTTPS CONNECT for Pi model traffic were outside the verified M1.3 results. [M1.3 verification record](docs/ROADMAP.md#m13--handle-network-setup-and-installation).
 >
@@ -48,15 +50,15 @@ cargo run --locked -- --help
 cargo test --locked
 ```
 
-The version is `pryce 0.1.0-dev`. Bare `pryce` also displays help.
+The version is `pryce 0.1.0-dev`. Bare `pryce` and `pryce show` list Profiles without writes.
 
 ## Launch your first Pi Profile
 
 Build Pryce and choose an existing Pi or a fresh install. The walkthrough uses a temporary HOME and fresh config for a smoke test. Use your usual HOME and persistent directories for daily use and login. [First Profile walkthrough](docs/CONFIG.md#start-with-one-native-profile).
 
-`init pi-work --host pi --no-input` fills in missing configuration files. `show pi-work` reports configuration validity, published state and executable readiness. `apply pi-work --dry-run` previews publication without writes, and `apply pi-work` publishes the launcher. To preview removal, use `clean pi-work --dry-run`. Each command accepts `--config-dir <path>` before or after the subcommand. See [path overrides and Pi lookup](docs/CONFIG.md#m11-configuration-and-recovery).
+`init pi-work --host pi --no-input` fills in missing configuration files. `show pi-work` reports configuration, publication, readiness and recovery separately, with remedies for blockers. `apply pi-work --dry-run` previews publication without writes, and `apply pi-work` publishes the launcher. Management commands accept `--config-dir <path>` before or after the subcommand. [Path overrides and Pi lookup](docs/CONFIG.md#m11-configuration-and-recovery).
 
-If publication inspection fails, `show` limits validation to source files, including any requested project. It reports `valid` for verified sources, `invalid` for source errors or `unknown` when evidence is insufficient. Ownership errors take priority. This path skips credential reads and proxy probes and exits nonzero. [Recovery steps](docs/CONFIG.md#recover-and-republish).
+For native login, use the verified login command from named `show` when available, then enter `/login` in Pi. For scripts, add `--json` to any management command or listing. Stdout contains one versioned object even on failure, with empty stderr. Reports omit credential and environment values and can include local paths. [Login and JSON reports](docs/CONFIG.md#inspect-a-profile-and-sign-in).
 
 Relative paths in `--config-dir`, `PRYCE_CONFIG_DIR` and `PRYCE_DATA_DIR` start from the management command's working directory. In `config.local.toml`, relative `data_dir`, `tools_dir`, `bin_dir` and `[hosts.pi] executable` paths start from the config directory. `~` expands using `HOME` in either case.
 
@@ -66,11 +68,11 @@ Leave model selection to Pi to keep its native defaults, or select a published m
 
 ## Install Pi or select a proxy
 
-Run `pryce apply pi-work --install` to install a missing default Pi through an isolated npm prefix. Have `node` and `npm` on `PATH` (Node.js 22.19+ for Pi 1.12.0). Pryce reuses an existing usable Pi. Fix an invalid executable override. If `<tools_dir>/pi/current` is broken, repair it or move it aside before retrying. After repair, `Profile is already current.` describes the Profile publication. Use `pryce show pi-work` to confirm `Pi: ready` and run the reported launcher with `--version`. `clean` keeps tools and native state. [Installation steps](docs/CONFIG.md#install-pi-with-pryce).
+Run `pryce apply pi-work --install` to install a missing default Pi through an isolated npm prefix. Have `node` and `npm` on `PATH` (Node.js 22.19+ for Pi 1.12.0). Pryce reports installation or reuse separately from publication and subsequent cleanup. Fix an invalid executable override. If `<tools_dir>/pi/current` is broken, repair it or move it aside before retrying. Check readiness with `pryce show pi-work` and run the reported launcher with `--version`. [Installation steps](docs/CONFIG.md#install-pi-with-pryce).
 
 For a fresh install, keep `<tools_dir>/pi` outside the `roots`, `compiled` and `profiles` trees under `data_dir`, including the project `overlay.json` paths. `bin_dir = "<tools_dir>/pi"` is valid for a non-conflicting launcher such as `pi-work`, a sibling of `current`. Pryce rechecks configuration and publication under the Profile lock and the target under the tool lock. To resolve a reported conflict, adjust `tools_dir` or `bin_dir` and rerun `apply pi-work --install --dry-run`.
 
-By default, Pi inherits proxy settings from its caller. Use `off` to clear them or configure a named HTTP proxy. A local project can select a defined proxy or `off`. `PRYCE_PROXY=off pi-work --version` overrides the choice for one launch when the launcher is on `PATH`. npm uses the global proxy policy. Exhausting the one-second proxy resolution budget returns an error and prevents direct fallback for launch or installation. `show` can check static TCP reachability, and dry runs skip all probes and installation. TCP reachability alone cannot verify provider traffic. [Proxy example](docs/CONFIG.md#choose-a-proxy).
+By default, Pi inherits proxy settings from its caller. Use `off` to clear them or configure a named HTTP proxy. A local project can select a defined proxy or `off`. `PRYCE_PROXY=off pi-work --version` overrides the choice for one launch when the launcher is on `PATH`. npm uses the global proxy policy. Exhausting the one-second budget prevents direct fallback for launch or installation. Named `show` can check the effective proxy's static TCP reachability even when Pi or credentials are unavailable, provided the Profile and project checks pass. Listing and previews skip probes. TCP reachability alone cannot verify provider traffic. [Proxy example](docs/CONFIG.md#choose-a-proxy).
 
 ## Add Starter assets
 
@@ -90,13 +92,13 @@ For managed Pi, use the absolute `pi-work` launcher path on the T3 server. The l
 
 ## Clean and recover
 
-- Reapply config or selected asset changes at the same paths with `apply`. Before moving published paths, after an interrupted publication, or to repair a missing managed Pi provider row, run Profile-wide `clean` with the original configuration, then apply again. Native roots, source assets and ownership survive clean. [Recovery steps](docs/CONFIG.md#recover-and-republish).
-- For a missing or stale project overlay, use the apply command printed by the launcher. `clean --project .` unregisters only the exact root and preserves a conflicting overlay and its registration. Profile-wide clean removes other matching outputs and keeps the conflict on record. Move the reported overlay aside and rerun the same clean before republishing. [Project recovery](docs/CONFIG.md#check-what-will-actually-run).
+- When `show` reports an eligible undo or interrupted apply, preview with `pryce apply pi-work --restore --dry-run`, then run the same command without `--dry-run`. A voluntary undo is single-use. An interrupted clean or unregistration resumes with the original clean command. If a required v2 snapshot is missing or replaced, preserve state and follow the reported remedy rather than running `clean`. Older interrupted v1 records without recovery intent use clean and republish. [Recovery steps and v1 compatibility](docs/CONFIG.md#recover-and-republish).
+- Preview removal with `pryce clean pi-work --dry-run`. Clean with the original registration before moving published paths. If all managed outputs are verified absent, full clean can still reset a trusted publication so it can be applied again. Full clean withdraws recovery eligibility and preserves tools, configuration and native `roots/` with logins and sessions. `clean --project .` unregisters the exact root and invalidates a snapshot containing it. Preserve conflicting replacements and follow the reported remedy. [Cleanup and recovery](docs/CONFIG.md#recover-and-republish) · [Project recovery](docs/CONFIG.md#check-what-will-actually-run).
 - If `apply` reports that the new Profile is active but expired asset cleanup failed, move the reported conflicting entry aside and retry the same `apply`. `show` reports pending cleanup. The retry keeps the current publication when inputs are unchanged. [Asset capacity and cleanup](docs/CONFIG.md#asset-capacity-and-cleanup).
 
 ## Planned scope
 
-M1.5 covers unified `show` diagnostics, installation feedback, JSON output, bare listing and snapshot restore. Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands. P0 has a 7,000-line production Rust target and an 8,000-line hard ceiling. M1.4 measures 4,878 lines against its 5,000-line stage ceiling. Optional observation is a later milestone with its own budget. [Production budget](docs/DESIGN.md#production-budget).
+Rust adapters are limited to `pi`, `omp` and `dsh`, with four management commands. M1.5 has a 7,750-line production Rust ceiling with review at 6,200 lines. Review reductions before M2 to make room for more hosts and platforms. P0 has a 7,000-line target and an 8,000-line hard ceiling. Optional observation is a later milestone with its own budget. [Production budget](docs/DESIGN.md#production-budget).
 
 ## Documents
 

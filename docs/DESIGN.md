@@ -2,11 +2,11 @@
 
 [Getting started](../README.md) · [Configuration](CONFIG.md) · [T3 Code](T3_CODE.md) · [Roadmap](ROADMAP.md) · [Artwork](ART.md) · [Predecessor lessons](LESSONS_AND_HARVEST.md)
 
-The Linux/WSL2 Pi launcher supports [six-layer configuration](#5-six-layer-configuration), named accounts, [registered project overlays](#6-project-overlays-and-host-capabilities), [proxy selection](#proxy-resolution-and-performance) and [opt-in installation](#4-external-tools-and-installation). M1.4 adds the [offline Starter](#onboarding-and-asset-delivery), passive assets and limited model compatibility. Section 8's read-only Markdown checks are available independently. See the [roadmap](ROADMAP.md) for verification by milestone.
+The Linux/WSL2 Pi launcher supports [six-layer configuration](#5-six-layer-configuration), named accounts, [registered project overlays](#6-project-overlays-and-host-capabilities), [proxy selection](#proxy-resolution-and-performance) and [opt-in installation](#4-external-tools-and-installation). M1.5 adds [Profile diagnostics](#profile-reporting) and [recovery](#safe-publication-and-recovery) to the earlier [offline Starter](#onboarding-and-asset-delivery), passive assets and limited model compatibility. Section 8's read-only Markdown checks are available independently. See the [roadmap](ROADMAP.md) for verification by milestone.
 
 ## M1.1 · One native Pi Profile
 
-M1.1 established four commands for one explicitly named Profile per operation on Linux/WSL2. A bare `pryce` displays help, and `--help` and `--version` remain available.
+M1.1 established four commands for one explicitly named Profile per operation on Linux/WSL2. At that stage, bare `pryce` displayed help.
 
 ```text
 pryce init pi-work --host pi [--no-input]
@@ -65,22 +65,13 @@ Global Playbook selection + local target list
 
 The second workflow is independent. `pryce apply` never changes T3 settings or restarts a service. A failed T3 audit cannot prevent local Profile use.
 
-### Planned reporting across Profiles
+### Profile reporting
 
-Bare `pryce` summarizes Profiles. `show` resolves the input again and compares the effective non-secret plan, owned outputs, launcher and locator against the last successful publication. Compare managed fields by value and selected asset content, ignoring formatting and unmanaged UI edits. Secret rotation affects readiness without invalidating a reference. No watcher or background state is needed.
+Bare `pryce` and `pryce show` join source names and validated active registrations for the selected config. The list is sorted and deduplicated and handles scan failures separately from row issues. It skips project and sensitive reads, probes and subprocesses.
 
-```text
-PROFILE   HOST   CONFIG   APPLIED   BINARY   PROXY
-pi-fast   pi     valid    current   ready    off
-pi-work   pi     valid    outdated  ready    ready
+Named `show` compares the effective non-secret plan and owned outputs with the publication. Compare managed fields by value and selected assets by content, ignoring source formatting and unrelated native edits. Report source validity, publication, readiness and recovery independently. Report invalid source and missing output together when both are known. A missing executable, credential or recovery snapshot can coexist with a `current` plan and overlay. Treat damaged, replaced or foreign output as a failed inspection. A damaged live publication blocks the undo suggestion even with a saved snapshot. A move from verified old paths is `outdated` and calls for clean using the original registration, followed by apply. Report field sources, available project match details and first executable `PATH` entry shadowing. Offer verified native Pi login and manual version commands without running Pi.
 
-pi-work: configuration changed since last apply
-  → pryce apply pi-work
-```
-
-`CONFIG` reports source validity. `APPLIED` is `current`, `outdated`, `missing` or `unknown` when comparison is inconclusive. Invalid input never yields a new `current` assessment. A current plan can still have a missing credential or binary. The named M1.2 `show` reports effective model, account and environment sources where available. `show --project .` also includes the matched root, project ID and overlay status. Future diagnostics include login commands for the managed root, shadowed bin entries and consistent, redacted `--json` output.
-
-If publication inspection fails, named `show` checks only base and requested project source semantics. Report `valid` for verified sources, `invalid` for semantic errors including known asset capacity violations, and `unknown` when sources cannot be read safely or evidence is insufficient. Give ownership errors priority and skip project inspection on those errors. Include the project ID and available selection sources where evidence permits. Keep the `Applied` and `Pi` assessments and original publication error on stderr, leave stdout empty and exit nonzero. Skip credential and native auth or model reads, helper execution and TCP probes on this path. After successful publication inspection, early semantic errors can still return before the summary. M1.5 covers unified reporting for those errors.
+After a publication inspection error, check only permitted source semantics and skip credential and native file reads and proxy probes. Unconfirmed ownership also blocks project and snapshot inspection. Known managed native row or project overlay conflicts block proxy probing and make recovery uncertain. A missing managed Pi row may still be recoverable if the target passes restore preflight. Given trustworthy source, project, ownership and publication checks, named `show` probes the effective static proxy independently of other readiness issues. It checks binding conflicts for accounts known to participate even when credentials are unreadable. It leaves the availability of unknown optional credentials undecided. Installation or reuse, publication and post-publication cleanup each report their own outcomes under the applicable locks. [Report formats and remedies](CONFIG.md#inspect-a-profile-and-sign-in).
 
 ## 3. Paths, ownership and recovery
 
@@ -130,24 +121,20 @@ Check ownership separately for the launcher and the persistent identity. Reserve
 
 ### Safe publication and recovery
 
-M1.2 republishes effective plan changes at the same fixed paths and leaves an identical publication untouched. Apply and clean take the per-Profile write lock. Launch validates the locator, owner, spec and selected overlay under a shared lock through process handoff. An incomplete Profile publication blocks launch. Run `clean` with the original owning config and data paths before relocating a published Profile or recovering from an interruption, then reapply and register any projects again. Clean preserves native roots and persistent ownership and removes only matching owned outputs. [Recovery steps](CONFIG.md#recover-and-republish).
+Apply publishes effective changes at fixed paths. Apply, restore and clean take the per-Profile write lock and recheck after waiting. Launch validates the locator, owner, spec and selected overlay under a shared lock through process handoff. An incomplete publication blocks launch. For user commands, see [recovery and republishing](CONFIG.md#recover-and-republish).
 
-After an interruption, apply reconciles the actual managed Pi rows against a complete known before or after state, including when the desired plan returns to native selection. It rejects mixed or ambiguous ownership. A failure before native delivery starts leaves an unpublished provider ID available. A delivered ID retains its binding even if publishing other outputs failed or its row was removed later.
-
-If Profile-wide clean encounters a conflicting or unverifiable overlay, it reports the absolute path and returns nonzero. It removes other matching outputs and retains the incomplete publication state and the current and prior project records needed to retry. Dry run reports the same issue without writes. Move the reported overlay aside and repeat the same named Profile clean to finish.
+If Profile-wide clean encounters a conflicting or unverifiable overlay, it reports the absolute path and returns nonzero. When other outputs match, clean can remove them and retain the project records needed to retry. Move the reported overlay aside and repeat the same named clean. Dry run checks the same conflicts without writes.
 
 M1.4 compiles the selected base assets and mirrors their config-relative layout. Register and stage copies by generation before switching the launch spec. Launch validates their expected contents and file identities under the Profile lock, then passes paths from the publication. Keep the latest two successful asset generations for Pi reads after handoff. A later asset publication makes older copies eligible for cleanup. Pruning and Profile-wide clean remove only registered matching files, check identity and bytes and preserve replacements. A conflicting or unverifiable entry requires separate resolution before its record can be discarded. See [asset capacity and cleanup](CONFIG.md#asset-capacity-and-cleanup).
 
-Mark the new publication as published before attempting to prune the oldest generation. If pruning then fails, return nonzero with the active publication status, failed path and remedy. Keep the new publication active and retain the expired generation's registration and any conflicting entries. `show` reports pending cleanup separately from publication status. A retry with unchanged inputs prunes the expired files and leaves the publication in place. Apply clears pending cleanup before another asset generation is published. Dry run checks eligible cleanup paths without modifying files or records. The v1 publication format still supports existing Profiles without managed assets.
+Mark the new publication as published before attempting to prune the oldest generation. If pruning then fails, return nonzero with the active publication status, failed path and remedy. Keep the new publication active and retain the expired generation's registration and any conflicting entries. `show` reports pending cleanup separately. A same-input retry can finish pruning with the publication still current. Before a later write, apply, restore and project unregistration use the retained generations for preflight, snapshots and rollback. Dry run checks eligible cleanup paths without changing files or records. The v1 publication format still supports existing Profiles without managed assets.
 
-M1.5 extends this with coordinated snapshots and restore. The full sequence is as follows.
+M1.5 uses `owner.json` as the authority. A substantive modification upgrades a healthy v1 owner to v2. Reading, launching, previewing and identical apply preserve a healthy v1 record. Launch specs, locators and overlays keep their v1 layout. Older Pryce versions cannot manage v2 owners. A v1 interruption without known intent uses the original safe clean path.
 
-1. Resolve and validate a single Profile before writing. A dry run reports the proposed managed changes and missing prerequisites without downloading, installing or modifying files. A second identical apply leaves the previous backup and generation untouched.
-2. Serialize apply, restore and clean with the same per-Profile write lock. A launcher takes a shared lock after locating the Profile, rechecks the locator and reads one matching spec/index/overlay generation under that lock. Release it at process handoff, never for the lifetime of a session. This covers Pryce's handoff only. The host controls subsequent reads and reloads of its own files.
-3. Stage replacements beside their destinations and save the previous managed fields, generated outputs, launcher and locator in `compiled/backups/last/<name>/`. Record absent entries too. Preserve unowned fields and reject ambiguous or changed inputs before replacement. Never snapshot whole native roots, credential stores, logs or sessions.
-4. Mark publication in progress before replacing live files. Replace files individually by rename and publish the matching spec/index and locator last. Clear the marker only on success. A launcher refuses an incomplete generation. This is per-Profile recovery across filesystems, without a claim of system-wide atomicity.
-5. On error restore the previous managed values and remove only newly created owned entries. After interruption, `show` points to `pryce apply <profile> --restore`. Preview with `--dry-run`. Restore uses the saved before-values, preserves later unmanaged edits, and stops on conflicting changes to owned fields. Never overwrite the only recovery snapshot during a retry. Keep a failed recovery marked incomplete. A bulk apply reports each result and exits nonzero if any Profile failed.
-6. `clean` previews or removes only recorded regenerable files, matching launchers and locators. Verify ownership again and skip user replacements. Keep recovery snapshots, config sources, tools, runs, T3 settings and all native roots, including native named profiles outside the data directory. Never follow a launcher symlink to delete its target.
+- Before changing outputs, record the operation intent and an immutable before-state under `compiled/backups/last/<name>/` (or `.before-<token>.json` in `profiles/<name>/` for project unregistration). Record managed values and exact absence, generated content and receipts. Verify ownership, paths, transaction identity, file identity and contents. Leave native roots, authentication, user preferences and sessions outside the snapshot. Preview and execution share preflight for file identities and per-record 256 KiB limits, including receipts and merged native content.
+- Before a confirmed commit, an ordinary apply failure attempts to restore the immediate before-state and preserves the previous undo target. When directory sync fails after rename, reread under lock and retain both sides if durability remains uncertain. After confirmed commit, the immediate before-state becomes the single undo target. An identical apply leaves it untouched. Project-only publication can rotate it.
+- Interrupted apply or restore takes priority over voluntary undo. Recovery uses the immediate target and preserves any older snapshot files without making them eligible on retry. An interrupted first apply removes only provably owned new outputs and managed rows. A completed voluntary undo consumes its target. Recovery merges unrelated native edits, stops on ambiguous state or replacements, and uses no credentials, installation or proxy calls.
+- Full clean withdraws recovery eligibility before its first deletion. If ownership is trusted and all managed outputs are verified absent, full clean still resets a published registration to idle. A missing registration is a no-op. If no outputs match and there are replacements or absence cannot be verified, refuse the reset and preserve the evidence and eligibility. The preview reports revocation, projects and native state preservation for the all-absent reset and leaves eligibility intact. Successful project unregistration invalidates a snapshot containing that registration even if the backup file remains. An unregistration preview reports revocation only after preflight succeeds and only for a snapshot covering that registration. An interruption in either cleanup operation can only resume that operation. Clean never deletes native roots or follows a launcher symlink to delete its target.
 
 ### Onboarding and asset delivery
 
@@ -198,7 +185,7 @@ See the [six-file example](CONFIG.md#configure-two-providers) for two providers,
 
 `native` uses the named Pi provider and its native login. Its account definition accepts only `provider` and `mode` in L2 and L4. Explicit `env` names a source variable, and `secret` names a top-level string in a regular, user-owned `0600` `secrets.toml`. Check file identity on open and reject symlinks and FIFOs. Both explicit modes require `openai-completions`, a custom provider ID outside Pi's built-in catalog, and a plain HTTP(S) endpoint without userinfo, query or fragment. Pryce checks explicit references during management and resolves them again at launch. Credential values stay out of arguments, compiled files, diagnostics and T3 setting proposals.
 
-Check same-provider native auth conflicts for participating explicit accounts at apply and launch by inspecting relevant keys in `auth.json`. Saved Pi credentials take precedence over model-file keys, so Pryce refuses a conflicting binding and leaves auth intact. Only apply writes the complete managed provider row under `models.json` → `providers`. Preserve other rows and reject altered rows, existing unowned rows and provider IDs that conflict by case. Managed row diagnostics report the absolute path and provider ID. For a missing row, give named clean and apply steps with the owning config and data paths. For an edited row, advise backing it up and moving it aside first. For an unowned row, advise choosing an unused ID. Applying a return to native selection reconciles any previously managed rows. Pure native Profiles without managed history leave model and auth files unread. [Pi credential order](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md).
+Check same-provider native auth conflicts for participating explicit accounts at apply and launch by inspecting relevant keys in `auth.json`. Saved Pi credentials take precedence over model-file keys, so Pryce refuses a conflicting binding and leaves auth intact. Apply and restore change managed rows under `models.json` → `providers`. Preserve other rows and reject altered rows, existing unowned rows and provider IDs that conflict by case. An actual native row delivery reserves its explicit binding even if the rest of publication fails. Refuse a native-to-explicit change that would make the previous publication unrestorable with that ID and recommend a new ID. Restore rechecks the target binding. Pure native Profiles without managed history leave model and auth files unread. [Provider conflicts and remedies](CONFIG.md#recover-and-republish) · [Pi credential order](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/models.md).
 
 L2 `[env]` and top-level `unset_env` set shared non-secret values and removals. L4 overrides by variable name. Reject a name set and removed in one layer. Protect credentials, endpoints, host identity, proxy controls, `PATH`, `PRYCE_*` and `T3_*`. Resolve named sources before clearing inherited explicit key source variables and `PRYCE_PI_KEY_*` references. Clear the source variable of an optional account even when its routes were omitted. Inject a distinct stable internal variable for each available published binding. The managed row uses Pi's `$NAME` reference syntax. Preserve terminal and transport variables and unrelated parent environment. Apply proxy rules separately. These settings affect launched processes, with T3 provider settings managed separately.
 
@@ -207,7 +194,7 @@ L2 `[env]` and top-level `unset_env` set shared non-secret values and removals. 
 - Define named proxies only in L2/L4. Select through L1–L4, then L6 (defined name or `off` only). Launch accepts a highest-priority `PRYCE_PROXY=<name|off|inherit>` and consumes it before handoff. Installation resolves L1–L2 only. With no selection, use `inherit` to retain the caller's proxy variables.
 - Try static candidates in order, then the configured helper. Pi and npm accept named HTTP `host:port` URLs. SOCKS5 can be TCP-probed for reporting and is unsupported for use. `off` and an explicit `on_down = "direct"` fallback clear the proxy variables and Node flag. A named proxy replaces inherited values and bypasses with its own policy. Default to failure when proxies are unreachable. Invalid input, unsupported protocol, helper errors and an exhausted resolution budget cannot trigger direct fallback.
 - Helpers use an absolute program or argv array, no shell, empty inherited environment, closed stdin and discarded stderr. Bound output, require a successful exit and a single valid endpoint, and terminate the helper process group at the deadline. Budget up to 100 ms per static or helper endpoint probe including DNS, 500 ms per helper and 1 s overall. Keep diagnostics free of endpoints, credentials, helper arguments and raw child output.
-- After successful publication inspection, named `show` can report the effective source and static TCP reachability with elapsed times. It marks an untried helper as pending only within the total budget. Budget exhaustion reports an error. TCP alone cannot verify forwarding, authentication or provider traffic. Dry runs validate without writes or probes. Plain apply never resolves a route at runtime. See the [proxy example](CONFIG.md#choose-a-proxy).
+- With trusted inputs and a verifiable publication or confirmed unpublished state, named `show` can report static TCP reachability and timing for the effective proxy. A valid L6 project selection takes precedence. An untried helper is pending only within the total budget. Budget exhaustion reports an error. TCP alone cannot verify forwarding, authentication or provider traffic. Listing and dry runs skip probing. Plain apply never resolves a route at runtime. See the [proxy example](CONFIG.md#choose-a-proxy).
 - Measure warm dispatch separately from proxy probing, helper execution and complete launch latency. See [performance acceptance](ROADMAP.md#m13--handle-network-setup-and-installation).
 
 ### Asset selection
@@ -243,19 +230,19 @@ The matrix includes planned M2 host features. Test selection, addition, replacem
 
 ## 7. Rust CLI and launcher
 
-The full CLI design below extends the [M1.1 command surface](#m11--one-native-pi-profile). The development build requires a Profile name, supports `--project <path>` for `show`, `apply` and `clean`, and accepts `apply --install` and `init --starter`.
+The M1.5 CLI extends the [M1.1 command surface](#m11--one-native-pi-profile).
 
 ```text
 pryce
-pryce init [profile] [--host <host>] [--no-input] [--starter]
-pryce show [profile] [--project <path>]
-pryce apply [profile] [--project <path>] [--dry-run] [--install]
+pryce init <profile> --host pi [--no-input] [--starter]
+pryce show
+pryce show <profile> [--project <path>]
+pryce apply <profile> [--project <path>] [--dry-run] [--install]
 pryce apply <profile> --restore [--dry-run]
-pryce clean [profile] [--dry-run]
-pryce clean <profile> --project <path> [--dry-run]
+pryce clean <profile> [--project <path>] [--dry-run]
 ```
 
-Provide `--version`, machine-readable `--json` management output and `--config-dir <path>`. Keep host arguments separate from Pryce options. `--restore` applies to one Profile and cannot install tools or select a project.
+Management output accepts `--json` once before or after the subcommand and supports `--config-dir <path>`. `--help` and `--version` retain independent text output. Launcher arguments pass through host dispatch without management option parsing. `--restore` applies to one Profile and cannot install tools or select a project. Batch writes and interactive onboarding remain future work.
 
 On Unix, the named symlink dispatches by `argv[0]` and hands off with `exec`. On Windows use a hardlink or a managed copy refreshed by apply, preserve `OsString` arguments and inherit the console while waiting for exit. Resolve supported npm shims to the runtime and script at apply time. Do not invoke `cmd.exe` to interpret a shim.
 
@@ -263,18 +250,13 @@ Read the locator, spec and selected overlay. For published Pi bindings, launch c
 
 ### Production budget
 
-P0 production Rust has a **7,000-line target** and an **8,000-line hard ceiling** across all supported platforms. **M1.4 has a separate stage ceiling of 5,000 lines.** Host sublimits are 450 lines for Pi and 550 each for OMP and DSH. Optional P1 observation has its own budget.
+P0 production Rust has a **7,000-line target** and an **8,000-line hard ceiling** across all supported platforms. **M1.5 has a 7,750-line stage ceiling with review at 6,200 lines.** Host sublimits are 450 lines for Pi and 550 each for OMP and DSH. Optional P1 observation has its own budget.
+
+Review production code reductions before M2. Reserving 1,700 lines of the P0 ceiling for later hosts and platforms would require freeing up 1,450 lines from the M1.5 ceiling.
 
 Count every physical Rust line under `src/` once, including untracked files, blank lines, comments and platform-specific modules. Assign each whole file to one reporting group and independently count all production Rust. A missed or duplicate file, scan failure, inconsistent sum or breach of an applicable hard ceiling fails the check. Use `bash scripts/check-p0-lines.sh` as the shared local and Linux CI entry point.
 
-| Reporting group | M1.4 files and responsibilities | Measured lines |
-| --- | --- | ---: |
-| Commands, configuration and paths | `main.rs`, `config.rs`, `fs.rs`, `project.rs`, `resolve.rs`, `assets.rs`. CLI parsing, layers, file primitives, shared key lookup and asset selection and input. | 1,866 |
-| Profile lifecycle | `profile.rs`, `tools.rs`, `proxy.rs`. Ownership, publication, launch, cleanup, tool installation and proxy policy. | 2,584 |
-| Pi adapter | `pi.rs`. Native auth checks, model rows and Pi launch arguments. | 428 |
-| **M1.4 total** | **Stage ceiling 5,000 lines** | **4,878** |
-
-Report the first two group counts and their responsibilities without separate hard ceilings. Keep tests outside production modules and count production behavior in the Rust budget. Reduce scope or simplify the implementation when space is tight.
+The script reports commands, configuration and paths (including report rendering) and the Profile lifecycle (including diagnostics, recovery, tools and proxies) without separate caps for those groups. The [M1.4 record](ROADMAP.md#m14--load-assets-and-check-t3-code-settings) preserves the historical breakdown and ceiling. Keep tests outside production modules and count production behavior in the Rust budget.
 
 Allow `serde`, `toml`, `serde_json`, `serde_yaml_ng` and optionally `dirs` and `windows-sys`. Keep async runtimes, HTTP clients, databases, template engines, watchers, plugin systems, self-updaters and `sysinfo` out of P0.
 
@@ -309,7 +291,7 @@ Build `observe` separately, disabled by default, with 1,500–2,000 LOC and opti
 6. Hosts own native auth, sessions and databases.
 7. Clean removes only matching, tracked, regenerable outputs. Native roots are never deleted.
 8. P0 has four subcommands plus bare listing and works without observation.
-9. All P0 platforms and adapters share an 8,000 LOC ceiling. M1.4 has a 5,000 LOC stage ceiling.
+9. All P0 platforms and adapters share an 8,000 LOC ceiling. M1.5 has a 7,750 LOC stage ceiling with review at 6,200 LOC.
 10. Unsupported capabilities are explicit. Never emulate or patch host internals.
 
 ## 11. Design Decisions

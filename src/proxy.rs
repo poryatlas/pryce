@@ -402,18 +402,22 @@ fn resolve<'a>(proxy: &'a Proxy, mut report: Option<&mut String>) -> Result<Opti
     Ok(None)
 }
 
-pub fn show(proxies: &Proxies, choice: Option<&str>) -> Result<String> {
+pub fn show(proxies: &Proxies, choice: Option<&str>) -> Result<(&'static str, String)> {
     validate(proxies, choice)?;
-    let choice = choice.unwrap_or("inherit");
-    let Some(proxy) = proxies.get(choice) else {
-        return Ok(choice.into());
+    let choice = match choice {
+        None | Some("inherit") => return Ok(("inherit", "inherit".into())),
+        Some("off") => return Ok(("off", "off".into())),
+        Some(choice) => choice,
     };
+    let proxy = &proxies[choice];
     let mut report = String::new();
-    if let Err(error) = resolve(proxy, Some(&mut report)) {
-        report.push_str(&error);
-        return Err(report);
-    }
-    Ok(report)
+    let status = match resolve(proxy, Some(&mut report)) {
+        Ok(Some(_)) => "ready",
+        Ok(None) if proxy.resolve_cmd.is_some() => "pending",
+        Ok(None) => "fallback",
+        Err(error) => return Err(report + &error),
+    };
+    Ok((status, report))
 }
 
 pub fn configure(
