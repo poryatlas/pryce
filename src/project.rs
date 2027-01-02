@@ -28,14 +28,7 @@ pub struct Overlay {
 }
 
 pub fn id(root: &Path) -> String {
-    let hash = root
-        .as_os_str()
-        .as_encoded_bytes()
-        .iter()
-        .fold(0xcbf29ce484222325u64, |hash, &byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        });
-    format!("{hash:016x}")
+    format!("{:016x}", fs::fnv64(root.as_os_str().as_encoded_bytes()))
 }
 
 pub fn valid_id(id: &str) -> bool {

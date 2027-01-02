@@ -1,4 +1,4 @@
-use crate::{Result, valid_name};
+use crate::{Result, ensure, valid_name};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -23,7 +23,6 @@ use std::{
 const TCP_LIMIT: Duration = Duration::from_millis(100);
 const HELPER_LIMIT: Duration = Duration::from_millis(500);
 const TOTAL_LIMIT: Duration = Duration::from_secs(1);
-const SIGKILL: c_int = 9;
 const PROXY_ENV: [&str; 6] = [
     "HTTP_PROXY",
     "http_proxy",
@@ -105,8 +104,8 @@ fn is_true(value: &bool) -> bool {
 }
 
 fn host_port(value: &str, require_port: bool) -> Option<(&str, u16)> {
-    let (host, suffix) = if let Some(bracketed) = value.strip_prefix('[') {
-        let (host, suffix) = bracketed.split_once(']')?;
+    let (host, suffix) = if let Some(rest) = value.strip_prefix('[') {
+        let (host, suffix) = rest.split_once(']')?;
         host.parse::<Ipv6Addr>().ok()?;
         (host, suffix)
     } else {
@@ -121,19 +120,16 @@ fn host_port(value: &str, require_port: bool) -> Option<(&str, u16)> {
                     && !label.ends_with('-')
                     && label
                         .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
             });
-        if !valid {
-            return None;
-        }
-        (host, &value[host.len()..])
+        valid.then_some((host, &value[host.len()..]))?
     };
     if suffix.is_empty() && !require_port {
         return Some((host, 0));
     }
     let digits = suffix.strip_prefix(':')?;
     let port = digits.parse().ok()?;
-    (port != 0 && digits.bytes().all(|b| b.is_ascii_digit())).then_some((host, port))
+    (port != 0 && digits.bytes().all(|byte| byte.is_ascii_digit())).then_some((host, port))
 }
 
 pub fn authority(value: &str, require_port: bool) -> bool {
@@ -164,16 +160,14 @@ pub fn validate(proxies: &Proxies, choice: Option<&str>) -> Result<()> {
         if proxy
             .candidates
             .iter()
-            .any(|value| endpoint(value).is_none())
+            .any(|candidate| endpoint(candidate).is_none())
         {
             return Err("invalid proxy candidate. Use an HTTP or SOCKS5 host:port URL without credentials, path, query or fragment.".into());
         }
         if let Some(helper) = &proxy.resolve_cmd {
             let argv = helper.argv();
-            if !argv
-                .first()
-                .is_some_and(|program| Path::new(program).is_absolute())
-                || argv.iter().any(|argument| argument.contains('\0'))
+            if !argv.first().is_some_and(|arg| Path::new(arg).is_absolute())
+                || argv.iter().any(|arg| arg.contains('\0'))
             {
                 return Err("invalid proxy helper. Use an absolute executable path or an argument array starting with that path.".into());
             }
@@ -198,10 +192,7 @@ pub fn validate(proxies: &Proxies, choice: Option<&str>) -> Result<()> {
 
 fn check_budget(deadline: Instant) -> Result<Instant> {
     let now = Instant::now();
-    if now >= deadline {
-        return Err(BUDGET.into());
-    }
-    Ok(now)
+    (now < deadline).then_some(now).ok_or_else(|| BUDGET.into())
 }
 
 fn probe(host: &str, port: u16, deadline: Instant) -> Result<bool> {
@@ -212,10 +203,10 @@ fn probe(host: &str, port: u16, deadline: Instant) -> Result<bool> {
 }
 
 fn reachable(host: &str, port: u16, deadline: Instant) -> Result<bool> {
-    let connect = |address| {
+    let connect = |addr| {
         let remaining = deadline.saturating_duration_since(Instant::now());
         !remaining.is_zero()
-            && TcpStream::connect_timeout(&address, remaining).is_ok()
+            && TcpStream::connect_timeout(&addr, remaining).is_ok()
             && Instant::now() < deadline
     };
     if let Ok(ip) = host.parse::<IpAddr>() {
@@ -225,21 +216,17 @@ fn reachable(host: &str, port: u16, deadline: Instant) -> Result<bool> {
         return Ok(false);
     }
     // The worker only resolves. The caller owns the deadline and any TCP connection.
-    let (send, receive) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let host = host.to_owned();
     thread::Builder::new()
         .spawn(move || {
-            let _ = send.send((host.as_str(), port).to_socket_addrs());
+            let _ = tx.send((host.as_str(), port).to_socket_addrs());
         })
         .map_err(|_| "proxy DNS worker unavailable. Check local process limits and retry.")?;
-    Ok(receive
+    Ok(rx
         .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         .is_ok_and(|result| {
-            result.is_ok_and(|addresses| {
-                addresses
-                    .take_while(|_| Instant::now() < deadline)
-                    .any(connect)
-            })
+            result.is_ok_and(|addrs| addrs.take_while(|_| Instant::now() < deadline).any(connect))
         }))
 }
 
@@ -256,16 +243,12 @@ unsafe extern "C" {
 }
 
 fn exited(pid: u32) -> io::Result<bool> {
-    const P_PID: c_int = 1;
-    const WNOHANG: c_int = 1;
-    const WEXITED: c_int = 4;
-    const WNOWAIT: c_int = 0x0100_0000;
     let mut info = SignalInfo {
         signal: 0,
         rest: [0; 31],
     };
-    // Leave the leader waitable so its process-group ID cannot be reused before kill.
-    if unsafe { waitid(P_PID, pid, &mut info, WNOHANG | WEXITED | WNOWAIT) } < 0 {
+    // P_PID=1, WNOHANG|WEXITED|WNOWAIT: keep leader waitable so PGID cannot be reused before kill.
+    if unsafe { waitid(1, pid, &mut info, 1 | 4 | 0x0100_0000) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(info.signal != 0)
@@ -279,28 +262,26 @@ fn helper_line(mut output: UnixStream, pid: u32, deadline: Instant) -> Result<St
         if !eof {
             match output.read(&mut bytes[len..]) {
                 Ok(0) => eof = true,
-                Ok(count) => {
-                    len += count;
-                    if len == bytes.len() {
-                        return Err(HELPER_OUTPUT.into());
-                    }
+                Ok(read) => {
+                    len += read;
+                    ensure(len < bytes.len(), HELPER_OUTPUT)?;
                     continue;
                 }
-                Err(error)
+                Err(e)
                     if matches!(
-                        error.kind(),
+                        e.kind(),
                         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
                     ) => {}
                 Err(_) => return Err(HELPER_FAILED.into()),
             }
         }
         if eof && exited(pid).map_err(|_| HELPER_FAILED)? {
-            let line = std::str::from_utf8(&bytes[..len]).map_err(|_| HELPER_OUTPUT)?;
-            let line = line
+            let text = std::str::from_utf8(&bytes[..len]).map_err(|_| HELPER_OUTPUT)?;
+            return Ok(text
                 .strip_suffix("\r\n")
-                .or_else(|| line.strip_suffix('\n'))
-                .unwrap_or(line);
-            return Ok(line.to_owned());
+                .or_else(|| text.strip_suffix('\n'))
+                .unwrap_or(text)
+                .to_owned());
         }
         thread::sleep(
             Duration::from_millis(2).min(deadline.saturating_duration_since(Instant::now())),
@@ -324,13 +305,13 @@ fn resolve_helper(helper: &Helper, deadline: Instant) -> Result<String> {
         .spawn()
         .map_err(|_| HELPER_FAILED)?;
     let result = helper_line(output, child.id(), deadline);
-    // The child is the leader of its own group and has not been reaped.
-    unsafe { kill(-(child.id() as c_int), SIGKILL) };
+    // The child is the leader of its own group and has not been reaped (SIGKILL = 9).
+    unsafe { kill(-(child.id() as c_int), 9) };
     if result.is_ok() {
-        // A successful read observed the leader's exit without reaping it.
-        if !child.wait().is_ok_and(|status| status.success()) {
-            return Err(HELPER_FAILED.into());
-        }
+        ensure(
+            child.wait().is_ok_and(|status| status.success()),
+            HELPER_FAILED,
+        )?;
     } else if matches!(child.try_wait(), Ok(None)) {
         // Even a task stuck in the kernel must not hold up launch after the deadline.
         let _ = thread::Builder::new().spawn(move || {
@@ -380,16 +361,12 @@ fn resolve<'a>(proxy: &'a Proxy, mut report: Option<&mut String>) -> Result<Opti
         check_budget(deadline)?;
         let candidate = result?;
         let (http, host, port) = endpoint(&candidate).ok_or(HELPER_OUTPUT)?;
-        if !http {
-            return Err(UNSUPPORTED.into());
-        }
+        ensure(http, UNSUPPORTED)?;
         if probe(host, port, deadline)? {
             return Ok(Some(Cow::Owned(candidate)));
         }
     }
-    if unsupported {
-        return Err(UNSUPPORTED.into());
-    }
+    ensure(!unsupported, UNSUPPORTED)?;
     if proxy.on_down.is_fail() {
         return Err(format!(
             "proxy TCP unreachable ({} ms). Check the proxy service or configure another HTTP candidate.",
@@ -421,33 +398,33 @@ pub fn show(proxies: &Proxies, choice: Option<&str>) -> Result<(&'static str, St
 }
 
 pub fn configure(
-    cmd: &mut Command,
+    command: &mut Command,
     proxies: &Proxies,
     choice: Option<&str>,
     install: bool,
 ) -> Result<()> {
     validate(proxies, choice)?;
-    cmd.env_remove("PRYCE_PROXY");
+    command.env_remove("PRYCE_PROXY");
     let choice = choice.unwrap_or("inherit");
     let keys = PROXY_ENV.into_iter().chain(NO_PROXY).chain(NODE_PROXY);
     if choice == "inherit" {
         if install {
-            cmd.envs(keys.filter_map(|key| env::var_os(key).map(|value| (key, value))));
+            command.envs(keys.filter_map(|key| env::var_os(key).map(|value| (key, value))));
         }
         return Ok(());
     }
     for key in keys {
-        cmd.env_remove(key);
+        command.env_remove(key);
     }
     if let Some(proxy) = proxies.get(choice)
         && let Some(endpoint) = resolve(proxy, None)?
     {
-        cmd.envs(PROXY_ENV.map(|key| (key, endpoint.as_ref())));
+        command.envs(PROXY_ENV.map(|key| (key, endpoint.as_ref())));
         if let Some(value) = &proxy.no_proxy {
-            cmd.envs(NO_PROXY.map(|key| (key, value)));
+            command.envs(NO_PROXY.map(|key| (key, value)));
         }
         if proxy.node_use_env_proxy {
-            cmd.env("NODE_USE_ENV_PROXY", "1");
+            command.env("NODE_USE_ENV_PROXY", "1");
         }
     }
     Ok(())

@@ -2,11 +2,11 @@ use crate::{
     assets,
     fs::{self, Dir},
     proxy::Proxies,
-    report::{Checked, Reason, Report},
+    report::{Checked, IoReason, OrFail, Reason, Report},
     resolve::{Accounts, Catalog, Environment, ModelList, Settings},
     valid_name,
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use std::{
     env,
     ffi::OsString,
@@ -46,52 +46,44 @@ pub struct Command {
 
 impl Command {
     pub fn parse(args: &[OsString]) -> (Option<Self>, &'static str, bool, bool) {
+        use Action::*;
         let mut action = None;
         let mut dry_run = false;
         let json_output = args.iter().any(|arg| arg == "--json");
+        let path_arg = |arg: &OsString| {
+            (!arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"-"))
+                .then(|| PathBuf::from(arg))
+        };
         let mut parse = || {
-            let mut args = args.iter();
-            let (mut config, mut project) = (None, None);
-            let mut json = false;
-            let (mut name, mut host, mut no_input, mut install) = (None, false, false, false);
-            let (mut starter, mut restore) = (false, false);
-            while let Some(arg) = args.next() {
+            let mut iter = args.iter();
+            let (mut config, mut project, mut name) = (None, None, None);
+            let (mut json, mut host, mut no_input, mut install, mut starter, mut restore) =
+                (false, false, false, false, false, false);
+            while let Some(arg) = iter.next() {
                 let arg = arg.to_str()?;
                 match arg {
-                    "--config-dir" if config.is_none() => {
-                        config = Some(config_arg(args.next()?)?);
-                        continue;
+                    "--config-dir" if config.is_none() => config = Some(path_arg(iter.next()?)?),
+                    "--json" if !json => json = true,
+                    _ if action.is_none() => {
+                        action = Some(match arg {
+                            "show" => Show,
+                            "init" => Init,
+                            "apply" => Apply,
+                            "clean" => Clean,
+                            _ => return None,
+                        });
                     }
-                    "--json" if !json => {
-                        json = true;
-                        continue;
+                    "--project" if action != Some(Init) && project.is_none() => {
+                        project = Some(path_arg(iter.next()?)?)
                     }
-                    _ => {}
-                }
-                let Some(selected) = action else {
-                    action = Some(match arg {
-                        "show" => Action::Show,
-                        "init" => Action::Init,
-                        "apply" => Action::Apply,
-                        "clean" => Action::Clean,
-                        _ => return None,
-                    });
-                    continue;
-                };
-                match arg {
-                    "--project" if selected != Action::Init && project.is_none() => {
-                        project = Some(config_arg(args.next()?)?)
-                    }
-                    "--dry-run"
-                        if matches!(selected, Action::Apply | Action::Clean) && !dry_run =>
-                    {
+                    "--dry-run" if matches!(action, Some(Apply | Clean)) && !dry_run => {
                         dry_run = true
                     }
-                    "--no-input" if selected == Action::Init && !no_input => no_input = true,
-                    "--starter" if selected == Action::Init && !starter => starter = true,
-                    "--install" if selected == Action::Apply && !install => install = true,
-                    "--restore" if selected == Action::Apply && !restore => restore = true,
-                    "--host" if selected == Action::Init && !host && args.next()? == "pi" => {
+                    "--no-input" if action == Some(Init) && !no_input => no_input = true,
+                    "--starter" if action == Some(Init) && !starter => starter = true,
+                    "--install" if action == Some(Apply) && !install => install = true,
+                    "--restore" if action == Some(Apply) && !restore => restore = true,
+                    "--host" if action == Some(Init) && !host && iter.next()? == "pi" => {
                         host = true
                     }
                     candidate if name.is_none() && valid_name(candidate) => {
@@ -100,9 +92,9 @@ impl Command {
                     _ => return None,
                 }
             }
-            let selected = action.unwrap_or(Action::Show);
-            if (selected == Action::Init && !host)
-                || (name.is_none() && (selected != Action::Show || project.is_some()))
+            let selected = action.unwrap_or(Show);
+            if (selected == Init && !host)
+                || (name.is_none() && (selected != Show || project.is_some()))
                 || (restore && (install || project.is_some()))
             {
                 return None;
@@ -126,10 +118,6 @@ impl Command {
             json_output,
         )
     }
-}
-
-fn config_arg(arg: &OsString) -> Option<PathBuf> {
-    (!arg.is_empty() && !arg.as_encoded_bytes().starts_with(b"-")).then(|| arg.into())
 }
 
 #[derive(Default, Deserialize)]
@@ -206,17 +194,16 @@ fn home() -> Checked<PathBuf> {
     env::var_os("HOME")
         .filter(|value| Path::new(value).is_absolute())
         .map(PathBuf::from)
-        .ok_or_else(|| {
-            Reason::ConfigPath.err(
-                "set HOME to an absolute path or configure the required directories explicitly",
-            )
-        })
+        .or_fail(
+            Reason::ConfigPath,
+            "set HOME to an absolute path or configure the required directories explicitly",
+        )
 }
 
-fn default_dir(xdg: &str, home_suffix: &str) -> Checked<PathBuf> {
+fn default_dir(xdg: &str, suffix: &str) -> Checked<PathBuf> {
     let base = match env::var_os(xdg).filter(|value| Path::new(value).is_absolute()) {
         Some(value) => PathBuf::from(value),
-        None => home()?.join(home_suffix),
+        None => home()?.join(suffix),
     };
     normalize(&base.join("pryce"), xdg)
 }
@@ -231,23 +218,24 @@ fn normalize(path: &Path, label: &str) -> Checked<PathBuf> {
 
 fn resolve(path: &Path, base: &Path, label: &str) -> Checked<PathBuf> {
     if path.as_os_str().is_empty() {
-        return Err(Reason::ConfigPath.err(format!("{label} must specify a nonempty path")));
+        return Reason::ConfigPath.fail(format!("{label} must specify a nonempty path"));
     }
     let absolute = if let Ok(suffix) = path.strip_prefix("~") {
         home()?.join(suffix)
     } else if path.as_os_str().as_encoded_bytes().starts_with(b"~") {
-        return Err(
-            Reason::ConfigPath.err(format!("{label} supports '~/' for the current user's home"))
-        );
+        return Reason::ConfigPath
+            .fail(format!("{label} supports '~/' for the current user's home"));
     } else {
         base.join(path)
     };
     normalize(&absolute, label)
 }
 
-fn resolve_from_cwd(path: &Path, label: &str) -> Checked<PathBuf> {
-    let cwd = std::env::current_dir()
-        .map_err(|e| Reason::OperationFailed.io("cannot resolve the working directory", e))?;
+fn from_cwd(path: &Path, label: &str) -> Checked<PathBuf> {
+    let cwd = env::current_dir().io_err(
+        Reason::OperationFailed,
+        "cannot resolve the working directory",
+    )?;
     resolve(path, &cwd, label)
 }
 
@@ -257,14 +245,14 @@ pub fn config_dir(command: &Command) -> Checked<PathBuf> {
         .clone()
         .or_else(|| env::var_os("PRYCE_CONFIG_DIR").map(PathBuf::from))
     {
-        Some(path) => resolve_from_cwd(&path, "config directory"),
+        Some(path) => from_cwd(&path, "config directory"),
         None => default_dir("XDG_CONFIG_HOME", ".config"),
     }
 }
 
 fn data_dir(config: &Path, local: &Local) -> Checked<PathBuf> {
     if let Some(path) = env::var_os("PRYCE_DATA_DIR") {
-        return resolve_from_cwd(Path::new(&path), "PRYCE_DATA_DIR");
+        return from_cwd(Path::new(&path), "PRYCE_DATA_DIR");
     }
     match local.data_dir.as_deref() {
         Some(path) => resolve(path, config, "data_dir"),
@@ -272,40 +260,31 @@ fn data_dir(config: &Path, local: &Local) -> Checked<PathBuf> {
     }
 }
 
-pub fn read_toml<T: for<'de> Deserialize<'de>>(
+pub fn read_toml<T: DeserializeOwned>(
     dir: &Path,
     name: &str,
     label: &str,
-    supported: &str,
+    hint: &str,
 ) -> Checked<Option<T>> {
-    let bytes = (|| {
-        let Some(dir) = Dir::open(dir, false)? else {
-            return Ok(None);
-        };
-        fs::read(&dir.entry(name))
-    })()
-    .map_err(|e| Reason::ConfigUnreadable.io(label, e))?;
-    bytes
-        .map(|bytes| {
-            let text = std::str::from_utf8(&bytes).ok();
-            text.and_then(|text| toml::from_str(text).ok())
-                .ok_or_else(|| {
-                    Reason::ConfigInvalid.err(format!(
-                        "invalid or unsupported configuration in {label}. {supported}"
-                    ))
-                })
-        })
-        .transpose()
+    let Some(dir) = Dir::open(dir, false).io_err(Reason::ConfigUnreadable, label)? else {
+        return Ok(None);
+    };
+    let Some(bytes) = fs::read(&dir.entry(name)).io_err(Reason::ConfigUnreadable, label)? else {
+        return Ok(None);
+    };
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| toml::from_str(text).ok())
+        .map(Some)
+        .or_fail(
+            Reason::ConfigInvalid,
+            format!("invalid or unsupported configuration in {label}. {hint}"),
+        )
 }
 
 fn local(config: &Path) -> Checked<Local> {
-    read_toml(
-        config,
-        "config.local.toml",
-        "config.local.toml",
-        "Check machine paths, [hosts.pi] executable, models, accounts, proxy and environment settings.",
-    )
-    .map(Option::unwrap_or_default)
+    let hint = "Check machine paths, [hosts.pi] executable, models, accounts, proxy and environment settings.";
+    read_toml(config, "config.local.toml", "config.local.toml", hint).map(Option::unwrap_or_default)
 }
 
 pub fn diagnostic_paths(config: &Path) -> Checked<Paths> {
@@ -333,26 +312,18 @@ pub fn layers(config: &Path, name: &str) -> Checked<Layers> {
     .unwrap_or_default();
     let local = local(config)?;
     let profiles = config.join("profiles");
-    let profile: Profile = read_toml(
-        &profiles,
-        &format!("{name}.toml"),
-        "Profile TOML",
-        "Set host = \"pi\" and check [settings] and [models].",
-    )?
-    .ok_or_else(|| {
-        Reason::ProfileMissing.err(
-            "Profile configuration is missing. Run 'pryce init <profile> --host pi' with the selected config directory.",
-        )
-    })?;
+    let profile: Profile = read_toml(&profiles, &format!("{name}.toml"), "Profile TOML", "Set host = \"pi\" and check [settings] and [models].")?
+        .or_fail(Reason::ProfileMissing, "Profile configuration is missing. Run 'pryce init <profile> --host pi' with the selected config directory.")?;
     if profile.host != "pi" {
-        return Err(Reason::ConfigInvalid
-            .err("unsupported Profile host. Set host = \"pi\" in the Profile TOML."));
+        return Reason::ConfigInvalid
+            .fail("unsupported Profile host. Set host = \"pi\" in the Profile TOML.");
     }
+    let hint = "Check [settings], [models], [accounts], proxy and environment settings.";
     let profile_local = read_toml::<ProfileLocal>(
         &profiles,
         &format!("{name}.local.toml"),
         "Profile local TOML",
-        "Check [settings], [models], [accounts], proxy and environment settings.",
+        hint,
     )?
     .unwrap_or_default();
     Ok((global, local, profile, profile_local))
@@ -369,7 +340,6 @@ pub fn paths(config: &Path, local: &Local) -> Checked<Paths> {
         None => normalize(&home()?.join(".local/bin"), "default bin directory")?,
     };
     let executable = local.hosts.pi.executable.as_deref();
-    let explicit_pi = executable.is_some();
     let pi = match executable {
         Some(path) => resolve(path, config, "[hosts.pi] executable")?,
         None => tools.join("pi/current/bin/pi"),
@@ -379,45 +349,36 @@ pub fn paths(config: &Path, local: &Local) -> Checked<Paths> {
         tools,
         bin,
         pi,
-        explicit_pi,
+        explicit_pi: executable.is_some(),
     })
 }
 
 pub fn init(config: &Path, name: &str, starter: bool, report: &mut Report) -> Checked<()> {
-    const SELECTION: &str = "[common]\nskills = [\"env-audit\", \"configure-env\"]\nplaybooks = [\"orchestrators/t3-code\"]\n";
+    const STARTER: &str = "[common]\nskills = [\"env-audit\", \"configure-env\"]\nplaybooks = [\"orchestrators/t3-code\"]\n";
     let shared = if starter {
-        SELECTION
+        STARTER
     } else {
         "# Pryce shared configuration.\n"
     };
-    let mut init = || {
+    (|| {
         let dir = Dir::open(config, true)?.expect("created config directory");
         let profiles =
             Dir::open(&config.join("profiles"), true)?.expect("created profiles directory");
         if starter {
             assets::starter(config)?;
         }
-        for (parent, name, contents) in [
+        let profile = format!("{name}.toml");
+        for (parent, file, body) in [
             (&dir, "config.toml", shared),
-            (
-                &dir,
-                "config.local.toml",
-                "# Machine-local settings for Pryce.\n# data_dir = \"data\"\n# tools_dir = \"tools\"\n# bin_dir = \"bin\"\n\n# [hosts.pi]\n# executable = \"tools/pi/current/bin/pi\"\n",
-            ),
-            (
-                &dir,
-                ".gitignore",
-                "*.local.toml\n*.local.md\nsecrets.toml\nprojects/\nroots/\nauth.json\nsessions/\n",
-            ),
-            (&profiles, &format!("{name}.toml"), "host = \"pi\"\n"),
+            (&dir, "config.local.toml", "# Machine-local settings for Pryce.\n# data_dir = \"data\"\n# tools_dir = \"tools\"\n# bin_dir = \"bin\"\n\n# [hosts.pi]\n# executable = \"tools/pi/current/bin/pi\"\n"),
+            (&dir, ".gitignore", "*.local.toml\n*.local.md\nsecrets.toml\nprojects/\nroots/\nauth.json\nsessions/\n"),
+            (&profiles, profile.as_str(), "host = \"pi\"\n"),
         ] {
-            match fs::write_new(&parent.entry(name), contents.as_bytes()) {
+            match fs::write_new(&parent.entry(file), body.as_bytes()) {
                 Ok(()) => parent.sync()?,
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    if starter && name == "config.toml" {
-                        report.line(format_args!(
-                            "To enable the Starter, merge these selections into config.toml.\n{SELECTION}"
-                        ));
+                    if starter && file == "config.toml" {
+                        report.line(format_args!("To enable the Starter, merge these selections into config.toml.\n{STARTER}"));
                         report.set("starter_merge", true);
                     }
                 }
@@ -425,6 +386,6 @@ pub fn init(config: &Path, name: &str, starter: bool, report: &mut Report) -> Ch
             }
         }
         Ok(())
-    };
-    init().map_err(|e| Reason::OperationFailed.io("cannot initialize configuration", e))
+    })()
+    .io_err(Reason::OperationFailed, "cannot initialize configuration")
 }

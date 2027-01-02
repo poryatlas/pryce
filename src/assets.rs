@@ -1,7 +1,10 @@
 use crate::{
     Result,
     fs::{self, RegularFile},
-    report::{Checked, Reason},
+    report::{
+        Checked, IoReason, MapReason, OrFail,
+        Reason::{CapacityExceeded, ConfigInvalid, ConfigUnreadable},
+    },
     valid_name,
 };
 use std::{
@@ -36,15 +39,13 @@ pub fn starter(config: &Path) -> io::Result<()> {
         let dir = fs::Dir::open(path.parent().unwrap(), true)?.expect("created asset directory");
         let name = path.file_name().unwrap().to_str().unwrap();
         let entry = dir.entry(name);
-        if fs::file_identity(&entry)?.is_some() {
-            continue;
-        }
-        match fs::write_atomic(&dir, name, body.as_bytes(), true) {
-            Ok(()) => {}
-            Err(e)
-                if e.kind() == io::ErrorKind::AlreadyExists
-                    && fs::file_identity(&entry)?.is_some() => {}
-            Err(e) => return Err(e),
+        if fs::file_identity(&entry)?.is_none() {
+            match fs::write_atomic(&dir, name, body.as_bytes(), true) {
+                Err(e)
+                    if e.kind() == io::ErrorKind::AlreadyExists
+                        && fs::file_identity(&entry)?.is_some() => {}
+                other => other?,
+            }
         }
     }
     Ok(())
@@ -85,40 +86,42 @@ pub fn relative(kind: &str, id: &str) -> Result<String> {
 
 fn read(config: &Path, relative: &str, remaining: &mut u64) -> Checked<Option<String>> {
     let path = config.join(relative);
-    let unreadable = |error| Reason::ConfigUnreadable.io(relative, error);
-    let Some(dir) = fs::Dir::open(path.parent().unwrap(), false).map_err(unreadable)? else {
+    let Some(dir) =
+        fs::Dir::open(path.parent().unwrap(), false).io_err(ConfigUnreadable, relative)?
+    else {
         return Ok(None);
     };
     let file = match fs::open_regular_bounded(&dir.entry(path.file_name().unwrap()))
-        .map_err(unreadable)?
+        .io_err(ConfigUnreadable, relative)?
     {
         RegularFile::Missing => return Ok(None),
-        RegularFile::TooLarge => return Err(Reason::CapacityExceeded.err(SIZE_ERROR)),
+        RegularFile::TooLarge => return CapacityExceeded.fail(SIZE_ERROR),
         RegularFile::Opened(file) => file,
     };
     let mut bytes = Vec::new();
     file.take(*remaining + 1)
         .read_to_end(&mut bytes)
-        .map_err(unreadable)?;
+        .io_err(ConfigUnreadable, relative)?;
     *remaining = remaining
         .checked_sub(bytes.len() as u64)
-        .ok_or_else(|| Reason::CapacityExceeded.err(SIZE_ERROR))?;
+        .or_fail(CapacityExceeded, SIZE_ERROR)?;
     String::from_utf8(bytes)
         .ok()
         .filter(|text| {
             !text
                 .chars()
-                .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+                .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\r' | '\n'))
         })
         .map(Some)
-        .ok_or_else(|| {
-            Reason::ConfigInvalid.err(format!("{relative} must contain plain UTF-8 text"))
-        })
+        .or_fail(
+            ConfigInvalid,
+            format!("{relative} must contain plain UTF-8 text"),
+        )
 }
 
 pub fn read_sources(config: &Path, selection: &Selection) -> Checked<Files> {
     if selection.values().map(Vec::len).sum::<usize>() > 128 {
-        return Err(Reason::ConfigInvalid.err("too many selected assets. Reduce the selection."));
+        return ConfigInvalid.fail("too many selected assets. Reduce the selection.");
     }
     let mut files = Files::new();
     let mut index = String::from(concat!(
@@ -132,17 +135,17 @@ pub fn read_sources(config: &Path, selection: &Selection) -> Checked<Files> {
     let mut remaining = fs::FILE_LIMIT;
     for (kind, ids) in selection {
         if !matches!(kind.as_str(), "skills" | "prompts" | "rules" | "playbooks") {
-            return Err(Reason::ConfigInvalid.err("unknown asset category"));
+            return ConfigInvalid.fail("unknown asset category");
         }
         for id in ids {
-            let path = relative(kind, id).map_err(|error| Reason::ConfigInvalid.err(error))?;
+            let path = relative(kind, id).reason(ConfigInvalid)?;
             if files.contains_key(&path) {
-                return Err(Reason::ConfigInvalid.err(format!("{path} is selected more than once")));
+                return ConfigInvalid.fail(format!("{path} is selected more than once"));
             }
             let body = read(config, &path, &mut remaining)?
-                .ok_or_else(|| Reason::ConfigInvalid.err(format!("{path} is missing")))?;
+                .or_fail(ConfigInvalid, format!("{path} is missing"))?;
             if kind == "playbooks" {
-                writeln!(index, "- `../../../{path}`").expect("write to string");
+                let _ = writeln!(index, "- `../../../{path}`");
                 let local = format!("playbooks/{id}.local.md");
                 if let Some(body) = read(config, &local, &mut remaining)? {
                     files.insert(local, body);
@@ -155,7 +158,7 @@ pub fn read_sources(config: &Path, selection: &Selection) -> Checked<Files> {
         if let Some(body) = files.get_mut(*path) {
             remaining = remaining
                 .checked_sub(index.len() as u64)
-                .ok_or_else(|| Reason::CapacityExceeded.err(SIZE_ERROR))?;
+                .or_fail(CapacityExceeded, SIZE_ERROR)?;
             body.push_str(&index);
         }
     }

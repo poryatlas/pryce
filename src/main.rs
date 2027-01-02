@@ -60,7 +60,13 @@ fn main() -> ExitCode {
     drop(invoked);
     #[cfg(target_os = "linux")]
     if Path::new(&invoked).file_name() != Some(OsStr::new("pryce")) {
-        return launch_result(profile::launch(Path::new(&invoked), args));
+        return match profile::launch(Path::new(&invoked), args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("pryce: {error}");
+                ExitCode::from(1)
+            }
+        };
     }
 
     match args.as_slice() {
@@ -84,38 +90,22 @@ fn main() -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
-fn launch_result(result: Result<()>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("pryce: {error}");
-            ExitCode::from(1)
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn manage(args: &[std::ffi::OsString]) -> ExitCode {
-    use config::Action;
-    use report::Report;
     let (command, action, dry_run, json) = config::Command::parse(args);
     let Some(command) = command else {
-        return Report::new(action, dry_run, json).invalid();
+        return report::Report::new(action, dry_run, json).invalid();
     };
     let name = &command.name;
-    let mut report = Report::new(
-        if name.is_empty() {
-            "list"
-        } else {
-            command.action.label()
-        },
-        command.dry_run,
-        json,
-    );
+    let label = if name.is_empty() {
+        "list"
+    } else {
+        command.action.label()
+    };
+    let mut report = report::Report::new(label, command.dry_run, json);
     if !name.is_empty() {
         report.profile(name);
     }
-    let result = if command.action == Action::Show {
+    let result = if command.action == config::Action::Show {
         profile::diagnose(command, &mut report)
     } else {
         profile::manage(command, &mut report)
@@ -124,12 +114,15 @@ fn manage(args: &[std::ffi::OsString]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn ensure(ok: bool, msg: impl Into<String>) -> Result<()> {
+    if ok { Ok(()) } else { Err(msg.into()) }
+}
+
+#[cfg(target_os = "linux")]
 fn valid_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     name != "pryce"
         && name.len() <= 240
-        && bytes
-            .next()
-            .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        && bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }

@@ -1,7 +1,7 @@
 use crate::fs;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
-use std::{fmt, process::ExitCode};
+use std::{fmt, io, process::ExitCode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reason {
@@ -59,6 +59,36 @@ pub struct Failure {
 
 pub type Checked<T> = std::result::Result<T, Failure>;
 
+pub trait MapReason<T> {
+    fn reason(self, reason: Reason) -> Checked<T>;
+}
+
+impl<T> MapReason<T> for std::result::Result<T, String> {
+    fn reason(self, reason: Reason) -> Checked<T> {
+        self.map_err(|detail| reason.err(detail))
+    }
+}
+
+pub trait IoReason<T> {
+    fn io_err(self, reason: Reason, label: &str) -> Checked<T>;
+}
+
+impl<T> IoReason<T> for io::Result<T> {
+    fn io_err(self, reason: Reason, label: &str) -> Checked<T> {
+        self.map_err(|error| reason.io(label, error))
+    }
+}
+
+pub trait OrFail<T> {
+    fn or_fail(self, reason: Reason, detail: impl Into<String>) -> Checked<T>;
+}
+
+impl<T> OrFail<T> for Option<T> {
+    fn or_fail(self, reason: Reason, detail: impl Into<String>) -> Checked<T> {
+        self.ok_or_else(|| reason.err(detail))
+    }
+}
+
 impl Reason {
     pub fn err(self, detail: impl Into<String>) -> Failure {
         Failure {
@@ -67,7 +97,15 @@ impl Reason {
         }
     }
 
-    pub fn io(self, label: &str, error: std::io::Error) -> Failure {
+    pub fn fail<T>(self, detail: impl Into<String>) -> Checked<T> {
+        Err(self.err(detail))
+    }
+
+    pub fn check(self, ok: bool, detail: impl Into<String>) -> Checked<()> {
+        if ok { Ok(()) } else { self.fail(detail) }
+    }
+
+    pub fn io(self, label: &str, error: io::Error) -> Failure {
         self.err(fs::error(label, error))
     }
 
@@ -228,10 +266,7 @@ impl Reason {
 
 impl Failure {
     pub fn reported() -> Self {
-        Self {
-            reason: Reason::Reported,
-            detail: String::new(),
-        }
+        Reason::Reported.err("")
     }
 
     pub fn with_detail(mut self, f: impl FnOnce(String) -> String) -> Self {
@@ -240,6 +275,7 @@ impl Failure {
     }
 }
 
+#[derive(Default)]
 pub struct Report {
     command: &'static str,
     dry_run: bool,
@@ -257,11 +293,7 @@ impl Report {
             command,
             dry_run,
             json,
-            profiles: Vec::new(),
-            current: None,
-            issues: Vec::new(),
-            text: Vec::new(),
-            details: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -317,20 +349,17 @@ impl Report {
         }
         let name = self
             .current
-            .and_then(|index| self.profiles[index].get("name"))
-            .and_then(Value::as_str)
+            .and_then(|index| self.profiles[index]["name"].as_str())
             .unwrap_or("<profile>");
         let remedy = reason.remedy().replace("<profile>", name);
-        let text = text.replace("<profile>", name);
-        let detail = if matches!(
+        let mut detail = text.replace("<profile>", name);
+        if matches!(
             reason,
             Reason::RecoveryEvidence | Reason::ProjectIdCollision
-        ) && !text.contains(&remedy)
+        ) && !detail.contains(&remedy)
         {
-            format!("{text} {remedy}")
-        } else {
-            text
-        };
+            detail = format!("{detail} {remedy}");
+        }
         self.fault(reason.code(), &remedy, &detail);
     }
 
@@ -348,30 +377,27 @@ impl Report {
             issue["profile"] = self.profiles[current]["name"].clone();
         }
         if !self.json {
-            self.details.push(
-                match (self.command, issue.get("profile").and_then(Value::as_str)) {
-                    ("list", Some(name)) => format!("pryce: {name}: {text}"),
-                    _ => format!("pryce: {text}"),
-                },
-            );
+            let line = match (self.command, issue.get("profile").and_then(Value::as_str)) {
+                ("list", Some(name)) => format!("pryce: {name}: {text}"),
+                _ => format!("pryce: {text}"),
+            };
+            self.details.push(line);
         }
         self.issues.push(issue);
     }
 
     fn render(self, code: u8) -> ExitCode {
         if self.json {
-            println!(
-                "{}",
-                json!({
-                    "schema_version": 1,
-                    "pryce_version": env!("CARGO_PKG_VERSION"),
-                    "command": self.command,
-                    "dry_run": self.dry_run,
-                    "ok": code == 0,
-                    "profiles": self.profiles,
-                    "issues": self.issues,
-                })
-            );
+            let doc = json!({
+                "schema_version": 1,
+                "pryce_version": env!("CARGO_PKG_VERSION"),
+                "command": self.command,
+                "dry_run": self.dry_run,
+                "ok": code == 0,
+                "profiles": self.profiles,
+                "issues": self.issues,
+            });
+            println!("{doc}");
         } else {
             let text = self
                 .text
@@ -389,22 +415,23 @@ impl Report {
     }
 
     pub fn invalid(mut self) -> ExitCode {
-        let remedy = Reason::InvalidArguments.remedy();
+        let reason = Reason::InvalidArguments;
+        let remedy = reason.remedy();
         self.fault(
-            Reason::InvalidArguments.code(),
+            reason.code(),
             remedy,
-            &format!(
-                "invalid arguments. Use a safe Profile name and the supported command options. {remedy}"
-            ),
+            &format!("invalid arguments. Use a safe Profile name and the supported command options. {remedy}"),
         );
         self.render(2)
     }
 
     pub fn finish(mut self, result: Checked<()>) -> ExitCode {
-        let Err(failure) = result else {
-            return self.render(0);
-        };
-        self.failure(&failure);
-        self.render(1)
+        match result {
+            Ok(()) => self.render(0),
+            Err(failure) => {
+                self.failure(&failure);
+                self.render(1)
+            }
+        }
     }
 }

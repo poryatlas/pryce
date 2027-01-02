@@ -1,20 +1,22 @@
 mod diagnostics;
 mod recovery;
 
-use crate::report::{Checked, Failure, Reason, Report};
 pub use diagnostics::diagnose;
-use recovery::{SnapshotRef, Transaction};
 
 use crate::{
     Result, assets,
     config::{self, Action, Command},
+    ensure,
     fs::{self, Contents, Dir, Identity},
     pi,
     project::{self, Overlay, Registration},
     proxy::{self, Proxies},
+    report::{Checked, Failure, IoReason, MapReason, OrFail, Reason, Report},
     resolve::{self, Plan},
     tools, valid_name,
 };
+use Reason::*;
+use recovery::{SnapshotRef, Transaction};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -29,6 +31,9 @@ use std::{
 const VERSION: u32 = 1;
 const OWNER: &str = "owner.json";
 const ASSET: &str = "compiled asset";
+const OVERLAY: &str = "project overlay";
+const ROOT_CONFLICT: &str = "native root conflicts with Profile ownership";
+const PROJ_COLLISION: &str = "project ID collides with a different registered root";
 const RECOVER: &str = "Run 'pryce clean <profile>' and then 'pryce apply <profile>' with the owning config directory.";
 const RECOVER_OWNER: &str = "Restore the matching ownership record or apply with a different Profile name or data directory.";
 
@@ -36,7 +41,7 @@ fn empty_plan(plan: &Plan) -> bool {
     *plan == Plan::default()
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Spec {
     version: u32,
@@ -66,9 +71,10 @@ struct Locator {
     spec: PathBuf,
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum State {
+    #[default]
     Idle,
     Publishing,
     Published,
@@ -111,12 +117,12 @@ impl AssetGeneration {
             .enumerate()
             .map(move |(index, (path, file))| {
                 (
-                    Output {
-                        label: ASSET,
-                        path: dir.join(path),
-                        expected: Expected::File(file.text.as_bytes().to_vec()),
-                        id: file.id,
-                    },
+                    Output::file(
+                        ASSET,
+                        dir.join(path),
+                        file.text.as_bytes().to_vec(),
+                        file.id,
+                    ),
                     format!("{}-{index}", self.token),
                 )
             })
@@ -136,8 +142,8 @@ impl AssetGeneration {
                             )
                         })
                     }
-                    Err(error) => Some(format!(
-                        "cannot clean compiled asset at {:?}: {error}",
+                    Err(e) => Some(format!(
+                        "cannot clean compiled asset at {:?}: {e}",
                         output.path
                     )),
                 },
@@ -147,7 +153,7 @@ impl AssetGeneration {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
     version: u32,
@@ -200,8 +206,12 @@ fn locator_name(name: &str) -> String {
     format!(".{name}.pryce.json")
 }
 
-fn open_dir(path: &Path, create: bool, label: &str) -> Result<Option<Dir>> {
-    Dir::open(path, create).map_err(|e| fs::error(label, e))
+fn open_dir(path: &Path, create: bool, reason: Reason, label: &str) -> Checked<Option<Dir>> {
+    Dir::open(path, create).io_err(reason, label)
+}
+
+fn create_dir(path: &Path, reason: Reason, label: &str) -> Checked<Dir> {
+    Ok(open_dir(path, true, reason, label)?.expect("created directory"))
 }
 
 fn parent(path: &Path) -> &Path {
@@ -213,8 +223,8 @@ fn entry(dir: &Dir, path: &Path) -> PathBuf {
 }
 
 fn record<T: DeserializeOwned>(dir: &Dir, name: &str, label: &str) -> Result<Option<T>> {
-    let bytes = fs::read(&dir.entry(name)).map_err(|e| fs::error(label, e))?;
-    bytes
+    fs::read(&dir.entry(name))
+        .map_err(|e| fs::error(label, e))?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| format!("invalid {label}")))
         .transpose()
 }
@@ -232,23 +242,15 @@ fn shell_quote(path: &Path) -> String {
 }
 
 impl Spec {
-    fn load(
-        config_dir: &Path,
-        profile: &str,
-        pryce: PathBuf,
-    ) -> Checked<(Self, config::Layers, bool)> {
-        let layers = config::layers(config_dir, profile)?;
-        let (spec, explicit) = Self::from_paths(
-            config_dir,
-            profile,
-            pryce,
-            config::paths(config_dir, &layers.1)?,
-        )?;
+    fn load(config: &Path, profile: &str, pryce: PathBuf) -> Checked<(Self, config::Layers, bool)> {
+        let layers = config::layers(config, profile)?;
+        let (spec, explicit) =
+            Self::from_paths(config, profile, pryce, config::paths(config, &layers.1)?)?;
         Ok((spec, layers, explicit))
     }
 
     fn from_paths(
-        config_dir: &Path,
+        config: &Path,
         profile: &str,
         pryce: PathBuf,
         paths: config::Paths,
@@ -259,15 +261,13 @@ impl Spec {
             root: paths.data.join("roots").join(profile),
             launcher: paths.bin.join(profile),
             profile: profile.to_owned(),
-            config_dir: config_dir.to_owned(),
+            config_dir: config.to_owned(),
             data_dir: paths.data,
             tools_dir: paths.tools,
             bin_dir: paths.bin,
             executable: paths.pi,
             pryce,
-            plan: Plan::default(),
-            generation: None,
-            projects: project::Index::new(),
+            ..Self::default()
         };
         spec.validate(&spec.data_dir, profile, true)?;
         Ok((spec, paths.explicit_pi))
@@ -275,6 +275,24 @@ impl Spec {
 
     fn spec_path(&self) -> PathBuf {
         spec_path(&self.data_dir, &self.profile)
+    }
+
+    fn locator_path(&self) -> PathBuf {
+        self.bin_dir.join(locator_name(&self.profile))
+    }
+
+    fn project_path(&self, id: &str) -> PathBuf {
+        project::path(&self.data_dir, id, &self.profile)
+    }
+
+    fn check_project_id(&self, id: &str, root: &Path) -> Checked<()> {
+        ProjectIdCollision.check(
+            !self
+                .projects
+                .get(id)
+                .is_some_and(|project| project.root != root),
+            PROJ_COLLISION,
+        )
     }
 
     fn asset_dir(&self, token: &str) -> PathBuf {
@@ -285,24 +303,20 @@ impl Spec {
     }
 
     fn check_asset_dir(&self, dir: &Path, from_config: bool) -> Checked<()> {
-        if let Some(path) = [
+        let roots = [
             self.config_dir.join("assets"),
             self.config_dir.join("playbooks"),
             self.tools_dir.join("pi"),
             self.executable.clone(),
-        ]
-        .into_iter()
-        .chain(std::fs::canonicalize(&self.executable).ok())
-        .find(|path| dir.starts_with(path) || path.starts_with(dir))
+        ];
+        if let Some(path) = roots
+            .into_iter()
+            .chain(std::fs::canonicalize(&self.executable).ok())
+            .find(|path| dir.starts_with(path) || path.starts_with(dir))
         {
-            let reason = if from_config {
-                Reason::ConfigPath
-            } else {
-                Reason::Ownership
-            };
-            return Err(reason.err(format!(
+            return (if from_config { ConfigPath } else { Ownership }).fail(format!(
                 "compiled asset path conflict at {dir:?}: overlaps {path:?}. Set separate data, tool and asset source paths."
-            )));
+            ));
         }
         Ok(())
     }
@@ -314,14 +328,12 @@ impl Spec {
                 .keys()
                 .any(|path| !assets::valid_path(path))
         {
-            return Err(
-                Reason::Ownership.err(format!("invalid compiled asset paths. {RECOVER_OWNER}"))
-            );
+            return Ownership.fail(format!("invalid compiled asset paths. {RECOVER_OWNER}"));
         }
-        if generation.files.is_empty() {
-            return Ok(());
+        if !generation.files.is_empty() {
+            self.check_asset_dir(&self.asset_dir(&generation.token), from_config)?;
         }
-        self.check_asset_dir(&self.asset_dir(&generation.token), from_config)
+        Ok(())
     }
 
     fn command_prefix(&self) -> String {
@@ -329,7 +341,7 @@ impl Spec {
             "PRYCE_DATA_DIR={} {} --config-dir {}",
             shell_quote(&self.data_dir),
             shell_quote(&self.pryce),
-            shell_quote(&self.config_dir),
+            shell_quote(&self.config_dir)
         )
     }
 
@@ -346,59 +358,53 @@ impl Spec {
     }
 
     fn validate(&self, data: &Path, name: &str, from_config: bool) -> Checked<()> {
-        let path_reason = if from_config {
-            Reason::ConfigPath
-        } else {
-            Reason::Ownership
+        let path_reason = if from_config { ConfigPath } else { Ownership };
+        let check = |reason: Reason, ok: bool, message: &str| {
+            reason.check(ok, format!("{message}. {RECOVER}"))
         };
-        if self.version != VERSION {
-            return Err(
-                Reason::Ownership.err(format!("unsupported launch spec version. {RECOVER}"))
-            );
-        }
-        if self.profile != name
-            || self.host != "pi"
-            || self.data_dir != data
-            || self.root != data.join("roots").join(name)
-            || self.launcher != self.bin_dir.join(name)
-            || self.pryce == self.launcher
-            || [
-                &self.config_dir,
-                &self.data_dir,
-                &self.tools_dir,
-                &self.bin_dir,
-                &self.executable,
-                &self.pryce,
-            ]
-            .iter()
-            .any(|path| !fs::absolute(path))
-        {
-            return Err(path_reason.err(format!(
-                "launch spec paths or Profile identity do not match. {RECOVER}"
-            )));
-        }
+        check(
+            Ownership,
+            self.version == VERSION,
+            "unsupported launch spec version",
+        )?;
+        let absolute_paths = [
+            &self.config_dir,
+            &self.data_dir,
+            &self.tools_dir,
+            &self.bin_dir,
+            &self.executable,
+            &self.pryce,
+        ];
+        let matched = self.profile == name
+            && self.host == "pi"
+            && self.data_dir == data
+            && self.root == data.join("roots").join(name)
+            && self.launcher == self.bin_dir.join(name)
+            && self.pryce != self.launcher
+            && absolute_paths.iter().all(|path| fs::absolute(path));
+        check(
+            path_reason,
+            matched,
+            "launch spec paths or Profile identity do not match",
+        )?;
         if reserved_tree(data, &self.launcher).is_some() {
-            return Err(path_reason
-                .err("launcher path overlaps Pryce state. Set bin_dir to a separate directory."));
+            return path_reason
+                .fail("launcher path overlaps Pryce state. Set bin_dir to a separate directory.");
         }
         if self.config_dir.starts_with(data.join("roots")) {
-            return Err(path_reason.err(
+            return path_reason.fail(
                 "config directory overlaps native roots. Choose a separate config directory.",
-            ));
+            );
         }
-        if self
-            .generation
-            .as_deref()
-            .is_some_and(|value| !fs::valid_token(value))
-            || self.projects.iter().any(|(id, project)| {
-                !fs::absolute(&project.root) || *id != project::id(&project.root)
-            })
-        {
-            return Err(Reason::Ownership.err(format!(
-                "invalid compiled project index or base generation. {RECOVER}"
-            )));
-        }
-        Ok(())
+        let valid_projects = self.generation.as_deref().is_none_or(fs::valid_token)
+            && self.projects.iter().all(|(id, project)| {
+                fs::absolute(&project.root) && *id == project::id(&project.root)
+            });
+        check(
+            Ownership,
+            valid_projects,
+            "invalid compiled project index or base generation",
+        )
     }
 
     fn same_paths(&self, other: &Self) -> bool {
@@ -411,189 +417,173 @@ impl Spec {
     fn check_install_paths(&self) -> Checked<()> {
         let tool = self.tools_dir.join("pi");
         if let Some(tree) = reserved_tree(&self.data_dir, &tool) {
-            return Err(Reason::InstallConflict.err(format!(
+            return InstallConflict.fail(format!(
                 "Pi installation path conflict at {tool:?}: overlaps Pryce state at {tree:?}. Set tools_dir outside this directory."
-            )));
+            ));
         }
         let current = tool.join("current");
-        let ownership = owner_dir(&self.data_dir, &self.profile).join(OWNER);
-        let locator = self.bin_dir.join(locator_name(&self.profile));
-        let spec_path = self.spec_path();
-        let directories = [&self.config_dir, &self.data_dir, &self.bin_dir];
-        let outputs = [&spec_path, &self.launcher, &locator, &ownership];
-        let conflict = directories
+        let owner = owner_dir(&self.data_dir, &self.profile).join(OWNER);
+        let locator = self.locator_path();
+        let spec = self.spec_path();
+        let conflict = [&self.config_dir, &self.data_dir, &self.bin_dir]
             .into_iter()
             .find(|dir| dir.starts_with(&current))
             .or_else(|| {
-                outputs
+                [&spec, &self.launcher, &locator, &owner]
                     .into_iter()
                     .find(|path| tool.starts_with(path) || path.starts_with(&current))
             });
         if let Some(path) = conflict {
-            return Err(Reason::InstallConflict.err(format!(
+            return InstallConflict.fail(format!(
                 "Pi installation path conflict at {tool:?} or {current:?}: overlaps {path:?}. Set tools_dir or bin_dir to keep the paths separate."
-            )));
+            ));
         }
         Ok(())
     }
 
-    fn report_outputs(&self, report: &mut Report, human_paths: bool) {
-        let locator = self.bin_dir.join(locator_name(&self.profile));
-        let launch_spec = self.spec_path();
+    fn report_outputs(&self, report: &mut Report, human: bool) {
+        let locator = self.locator_path();
+        let spec = self.spec_path();
         report.set("launcher_path", &self.launcher);
         report.set("locator_path", &locator);
-        report.set("spec_path", &launch_spec);
-        if human_paths {
+        report.set("spec_path", &spec);
+        if human {
             report.line(format_args!(
-                "Launcher: {:?}\nLocator: {locator:?}\nLaunch spec: {launch_spec:?}",
+                "Launcher: {:?}\nLocator: {locator:?}\nLaunch spec: {spec:?}",
                 self.launcher
             ));
         }
     }
 
-    fn installation(&self, layers: &config::Layers) -> Checked<Option<(Proxies, Option<String>)>> {
-        if !tools::preflight(&self.tools_dir, &self.executable)? {
-            return Ok(None);
-        }
-        resolve::install_policy(layers).map(Some)
-    }
-
     fn launch_output(&self, id: Option<Identity>) -> Checked<Output> {
-        Ok(Output {
-            label: "launch spec",
-            path: self.spec_path(),
-            expected: Expected::File(json(self).map_err(|e| Reason::OperationFailed.err(e))?),
-            id,
-        })
+        Output::json("launch spec", self.spec_path(), self, id)
     }
 
     fn overlay_output(&self, id: &str) -> Checked<Option<Output>> {
         self.projects
             .get(id)
             .map(|project| {
-                Ok(Output {
-                    label: "project overlay",
-                    path: project::path(&self.data_dir, id, &self.profile),
-                    expected: Expected::File(
-                        json(&project.overlay).map_err(|e| Reason::OperationFailed.err(e))?,
-                    ),
-                    id: project.receipt,
-                })
+                Output::json(
+                    OVERLAY,
+                    self.project_path(id),
+                    &project.overlay,
+                    project.receipt,
+                )
             })
             .transpose()
     }
 
     fn project_output(&self, id: &str) -> Checked<Output> {
-        Ok(self.overlay_output(id)?.unwrap_or_else(|| Output {
-            label: "project overlay",
-            path: project::path(&self.data_dir, id, &self.profile),
-            expected: Expected::File(Vec::new()),
-            id: None,
-        }))
+        Ok(self
+            .overlay_output(id)?
+            .unwrap_or_else(|| Output::file(OVERLAY, self.project_path(id), Vec::new(), None)))
+    }
+
+    fn overlay_state(
+        &self,
+        id: &str,
+        overlay: &mut Overlay,
+    ) -> Checked<(&'static str, Output, Option<Failure>)> {
+        overlay.generation.clone_from(&self.generation);
+        let output = self.project_output(id)?;
+        let registered = self.projects.get(id);
+        Ok(match output.check_overlay() {
+            Ok(true) => ("missing", output, None),
+            Ok(false) if registered.is_some_and(|entry| entry.overlay == *overlay) => {
+                ("current", output, None)
+            }
+            Ok(false) => ("outdated", output, None),
+            Err(failure) => ("unknown", output, Some(failure)),
+        })
     }
 
     fn outputs(&self, ids: OutputIds) -> Checked<[Output; 3]> {
         Ok([
             self.launch_output(ids.spec)?,
-            Output {
-                label: "launcher",
-                path: self.launcher.clone(),
-                expected: Expected::Link(self.pryce.clone()),
-                id: ids.launcher,
-            },
-            Output {
-                label: "locator",
-                path: self.bin_dir.join(locator_name(&self.profile)),
-                expected: Expected::File(
-                    json(&self.locator()).map_err(|e| Reason::OperationFailed.err(e))?,
-                ),
-                id: ids.locator,
-            },
+            Output::link(
+                "launcher",
+                self.launcher.clone(),
+                self.pryce.clone(),
+                ids.launcher,
+            ),
+            Output::json("locator", self.locator_path(), &self.locator(), ids.locator)?,
         ])
     }
 }
 
 impl Owner {
     fn read(dir: &Dir, data: &Path, name: &str, config: Option<&Path>) -> Checked<Option<Self>> {
-        let owner: Option<Self> = record(dir, OWNER, "ownership record")
-            .map_err(|error| Reason::Ownership.err(format!("{error}. {RECOVER_OWNER}")))?;
-        let Some(owner) = owner else { return Ok(None) };
+        let Some(owner) = record::<Self>(dir, OWNER, "ownership record")
+            .map_err(|e| Ownership.err(format!("{e}. {RECOVER_OWNER}")))?
+        else {
+            return Ok(None);
+        };
         owner.validate(data, name, config)?;
         Ok(Some(owner))
     }
 
     fn validate(&self, data: &Path, name: &str, config: Option<&Path>) -> Checked<()> {
-        let owner = self;
-        if !matches!(owner.version, VERSION | recovery::OWNER_VERSION) {
-            return Err(Reason::Ownership.err("unsupported ownership record version. Use the Pryce version that created the record."));
+        let check =
+            |ok: bool, message: &str| Ownership.check(ok, format!("{message}. {RECOVER_OWNER}"));
+        if !matches!(self.version, VERSION | recovery::OWNER_VERSION) {
+            return Ownership.fail("unsupported ownership record version. Use the Pryce version that created the record.");
         }
-        if owner.profile != name
-            || owner.host != "pi"
-            || owner.expected.config_dir != owner.config_dir
-        {
-            return Err(Reason::Ownership.err(format!(
-                "ownership record does not match the Profile. {RECOVER_OWNER}"
-            )));
+        check(
+            self.profile == name
+                && self.host == "pi"
+                && self.expected.config_dir == self.config_dir,
+            "ownership record does not match the Profile",
+        )?;
+        if config.is_some_and(|path| path != self.config_dir) {
+            return Ownership.fail("Profile is owned by another config directory. Choose a different Profile name or data directory.");
         }
-        if config.is_some_and(|config| config != owner.config_dir) {
-            return Err(Reason::Ownership.err("Profile is owned by another config directory. Choose a different Profile name or data directory."));
-        }
-        owner.expected.validate(data, name, false)?;
-        if let Some((prior, _)) = &owner.prior_spec {
+        self.expected.validate(data, name, false)?;
+        if let Some((prior, _)) = &self.prior_spec {
             prior.validate(data, name, false)?;
-            if owner.state != State::Publishing
-                || prior.config_dir != owner.config_dir
-                || !prior.same_paths(&owner.expected)
-            {
-                return Err(Reason::Ownership.err(format!(
-                    "invalid previous launch spec in ownership record. {RECOVER_OWNER}"
-                )));
-            }
+            check(
+                self.state == State::Publishing
+                    && prior.config_dir == self.config_dir
+                    && prior.same_paths(&self.expected),
+                "invalid previous launch spec in ownership record",
+            )?;
         }
-        if !fs::valid_token(&owner.publication) {
-            return Err(Reason::Ownership.err("invalid publication identifier in ownership record"));
+        Ownership.check(
+            fs::valid_token(&self.publication),
+            "invalid publication identifier in ownership record",
+        )?;
+        let bad_pi = (self.version == VERSION
+            && self.native_stage.is_some()
+            && self.native_before.is_none())
+            || (self.state == State::Published
+                && (self.native_before.is_some() || self.native_stage.is_some()));
+        check(
+            !bad_pi,
+            "invalid pending Pi publication in ownership record",
+        )?;
+        let bad_assets = self.assets.len() > 3
+            || (self.state == State::Published
+                && !self.expected.plan.assets.is_empty()
+                && self.assets.is_empty());
+        check(!bad_assets, "invalid compiled asset registry")?;
+        for (index, generation) in self.assets.iter().enumerate() {
+            self.expected.validate_assets(generation, false)?;
+            check(
+                !self.assets[..index]
+                    .iter()
+                    .any(|old| old.token == generation.token),
+                "duplicate compiled asset generation",
+            )?;
         }
-        if (owner.version == VERSION
-            && owner.native_stage.is_some()
-            && owner.native_before.is_none())
-            || (owner.state == State::Published
-                && (owner.native_before.is_some() || owner.native_stage.is_some()))
-        {
-            return Err(Reason::Ownership.err(format!(
-                "invalid pending Pi publication in ownership record. {RECOVER_OWNER}"
-            )));
-        }
-        if owner.assets.len() > 3
-            || (owner.state == State::Published
-                && !owner.expected.plan.assets.is_empty()
-                && owner.assets.is_empty())
-        {
-            return Err(
-                Reason::Ownership.err(format!("invalid compiled asset registry. {RECOVER_OWNER}"))
-            );
-        }
-        for (index, generation) in owner.assets.iter().enumerate() {
-            owner.expected.validate_assets(generation, false)?;
-            if owner.assets[..index]
-                .iter()
-                .any(|old| old.token == generation.token)
-            {
-                return Err(Reason::Ownership.err(format!(
-                    "duplicate compiled asset generation. {RECOVER_OWNER}"
-                )));
-            }
-        }
-        owner.validate_protocol()?;
-        Ok(())
+        self.validate_protocol()
     }
 
     fn registered_projects(&self) -> impl Iterator<Item = (&String, &Registration)> {
-        let projects = &self.expected.projects;
-        projects.iter().chain(
+        let current = &self.expected.projects;
+        current.iter().chain(
             self.prior_spec
                 .iter()
-                .flat_map(|(prior, _)| &prior.projects)
-                .filter(|(id, _)| !projects.contains_key(*id)),
+                .flat_map(|(spec, _)| &spec.projects)
+                .filter(|(id, _)| !current.contains_key(*id)),
         )
     }
 
@@ -607,13 +597,24 @@ impl Owner {
                 &self.expected.root,
                 &self.publication,
                 id,
-                before,
-                &self.expected.plan,
+                (before, &self.expected.plan),
             )
-            .map_err(|failure| failure.with_detail(|error| self.expected.native_error(error))),
+            .map_err(|failure| failure.with_detail(|e| self.expected.native_error(e))),
             (Some(before), None) => Ok(before),
             _ => Ok(&self.expected.plan),
         }
+    }
+
+    fn check_native(&self) -> Checked<()> {
+        let live = self.native_plan()?;
+        pi::diff(
+            &self.expected.root,
+            live,
+            live,
+            self.state != State::Published,
+        )
+        .map(|_| ())
+        .map_err(|failure| failure.with_detail(|e| self.expected.native_error(e)))
     }
 
     fn finish_clean(&mut self) {
@@ -633,12 +634,12 @@ impl Owner {
 
     fn write(&self, dir: &Dir, new: bool) -> Checked<()> {
         let bytes = recovery::owner_bytes(self)?;
-        fs::write_atomic(dir, OWNER, &bytes, new).map_err(|error| {
+        fs::write_atomic(dir, OWNER, &bytes, new).map_err(|e| {
             // A rename may have succeeded before the directory sync failed.
             if fs::read(&dir.entry(OWNER)).is_ok_and(|live| live.as_deref() == Some(&bytes)) {
                 let _ = dir.sync();
             }
-            Reason::OperationFailed.io("cannot record Profile ownership", error)
+            OperationFailed.io("cannot record Profile ownership", e)
         })
     }
 }
@@ -647,12 +648,12 @@ fn lock(data: &Path, name: &str, create: bool, exclusive: bool) -> Checked<Optio
     let dir = open_dir(
         &owner_dir(data, name),
         create,
+        OperationFailed,
         "cannot open Profile lock directory",
-    )
-    .map_err(|e| Reason::OperationFailed.err(e))?;
+    )?;
     if let Some(dir) = &dir {
         dir.lock(exclusive)
-            .map_err(|e| Reason::OperationFailed.io("cannot lock Profile", e))?;
+            .io_err(OperationFailed, "cannot lock Profile")?;
     }
     Ok(dir)
 }
@@ -666,15 +667,7 @@ fn locked_owner(
     let Some(dir) = lock(data, name, false, exclusive)? else {
         return Ok(None);
     };
-    let owner = Owner::read(&dir, data, name, Some(config))?;
-    Ok(owner.map(|owner| (dir, owner)))
-}
-
-fn owner(dir: Option<&Dir>, spec: &Spec) -> Checked<Option<Owner>> {
-    match dir {
-        Some(dir) => Owner::read(dir, &spec.data_dir, &spec.profile, Some(&spec.config_dir)),
-        None => Ok(None),
-    }
+    Ok(Owner::read(&dir, data, name, Some(config))?.map(|owner| (dir, owner)))
 }
 
 enum Expected {
@@ -703,6 +696,38 @@ struct Removal {
 }
 
 impl Output {
+    fn file(label: &'static str, path: PathBuf, bytes: Vec<u8>, id: Option<Identity>) -> Self {
+        Self {
+            label,
+            path,
+            expected: Expected::File(bytes),
+            id,
+        }
+    }
+
+    fn json(
+        label: &'static str,
+        path: PathBuf,
+        value: &impl Serialize,
+        id: Option<Identity>,
+    ) -> Checked<Self> {
+        Ok(Self::file(
+            label,
+            path,
+            json(value).reason(OperationFailed)?,
+            id,
+        ))
+    }
+
+    fn link(label: &'static str, path: PathBuf, target: PathBuf, id: Option<Identity>) -> Self {
+        Self {
+            label,
+            path,
+            expected: Expected::Link(target),
+            id,
+        }
+    }
+
     fn overlay_failure(&self, reason: Reason, error: Option<String>) -> Failure {
         let head = format!(
             "project overlay at {:?} conflicts with its ownership record. {}",
@@ -713,8 +738,7 @@ impl Output {
     }
 
     fn overlay_conflict(&self, error: Option<String>) -> String {
-        self.overlay_failure(Reason::ProjectOverlayConflict, error)
-            .detail
+        self.overlay_failure(ProjectOverlayConflict, error).detail
     }
 
     fn contents(&self) -> Contents<'_> {
@@ -725,7 +749,9 @@ impl Output {
     }
 
     fn check(&self) -> Result<Found> {
-        let Some(dir) = open_dir(parent(&self.path), false, self.label)? else {
+        let Some(dir) =
+            Dir::open(parent(&self.path), false).map_err(|e| fs::error(self.label, e))?
+        else {
             return Ok(Found::Absent);
         };
         self.check_at(&entry(&dir, &self.path), false)
@@ -734,15 +760,15 @@ impl Output {
 
     fn check_overlay(&self) -> Checked<bool> {
         let reason = if self.id.is_some() {
-            Reason::ProjectOverlayConflict
+            ProjectOverlayConflict
         } else {
-            Reason::ProjectOverlayAbsent
+            ProjectOverlayAbsent
         };
         match self.check() {
             Ok(Found::Matching) => Ok(false),
             Ok(Found::Absent) => Ok(true),
             Ok(Found::Replaced) => Err(self.overlay_failure(reason, None)),
-            Err(error) => Err(self.overlay_failure(reason, Some(error))),
+            Err(e) => Err(self.overlay_failure(reason, Some(e))),
         }
     }
 
@@ -751,14 +777,13 @@ impl Output {
             return Ok(Found::Absent);
         };
         // Legacy outputs reserve the unique staging name before a receipt can exist.
-        // Asset cleanup requires a receipt even for a staging file.
         let owned = self.id == Some(Identity::from(&metadata))
             || (staged && self.id.is_none() && self.label != ASSET);
-        if owned && self.contents().matches(path, &metadata)? {
-            Ok(Found::Matching)
+        Ok(if owned && self.contents().matches(path, &metadata)? {
+            Found::Matching
         } else {
-            Ok(Found::Replaced)
-        }
+            Found::Replaced
+        })
     }
 
     fn stage_name(&self, token: &str) -> String {
@@ -772,9 +797,11 @@ impl Output {
         dry_run: bool,
         legacy: bool,
     ) -> Result<Removal> {
-        let mut result = Removal::default();
-        let Some(dir) = open_dir(parent(&self.path), false, self.label)? else {
-            return Ok(result);
+        let mut removal = Removal::default();
+        let Some(dir) =
+            Dir::open(parent(&self.path), false).map_err(|e| fs::error(self.label, e))?
+        else {
+            return Ok(removal);
         };
         let stage = self.path.with_file_name(self.stage_name(token));
         for (target, staged) in [(&self.path, false), (&stage, true)] {
@@ -789,20 +816,18 @@ impl Output {
             }
             match found {
                 Found::Matching => {
-                    result.matched = true;
+                    removal.matched = true;
                     if !dry_run {
-                        std::fs::remove_file(path)
-                            .and_then(|()| dir.sync())
-                            .map_err(error)?;
+                        dir.remove_file(&path).map_err(error)?;
                     }
                 }
                 Found::Replaced => {
-                    result.conflict.get_or_insert_with(|| target.clone());
+                    removal.conflict.get_or_insert_with(|| target.clone());
                 }
                 Found::Absent => {}
             }
         }
-        Ok(result)
+        Ok(removal)
     }
 }
 
@@ -835,16 +860,12 @@ impl<'a> Staged<'a> {
         })
     }
 
-    fn rename(&self, path: &Path) -> io::Result<()> {
+    fn publish(&self, path: &Path) -> io::Result<()> {
         let source = self.dir.entry(&self.name);
         if !self.unchanged(&source) {
             return Err(io::Error::other("staged output changed during publication"));
         }
-        fs::publish_file(&source, &entry(&self.dir, path))
-    }
-
-    fn publish(&self, path: &Path) -> io::Result<()> {
-        self.rename(path)?;
+        fs::publish_file(&source, &entry(&self.dir, path))?;
         self.dir.sync()
     }
 }
@@ -863,41 +884,33 @@ impl Drop for Staged<'_> {
 }
 
 fn root_identity(path: &Path) -> Checked<Option<Identity>> {
-    let Some(dir) = open_dir(path, false, "cannot inspect native root")
-        .map_err(|e| Reason::Ownership.err(e))?
-    else {
+    let Some(dir) = open_dir(path, false, Ownership, "cannot inspect native root")? else {
         return Ok(None);
     };
-    let metadata = std::fs::metadata(dir.entry("."))
-        .map_err(|e| Reason::Ownership.io("cannot inspect native root", e))?;
+    let metadata =
+        std::fs::metadata(dir.entry(".")).io_err(Ownership, "cannot inspect native root")?;
     Ok(Some(Identity::from(&metadata)))
 }
 
 fn inspect(spec: &Spec, owner: Option<&Owner>) -> Checked<bool> {
     let root = root_identity(&spec.root)?;
     if root.is_some() && root != owner.and_then(|owner| owner.root_id) {
-        return Err(Reason::Ownership.err(
-            "native root already exists outside this ownership record. Choose a separate Profile name or data directory.",
-        ));
+        return Ownership.fail("native root already exists outside this ownership record. Choose a separate Profile name or data directory.");
     }
     if let Some(owner) = owner {
         match owner.state {
-            State::Publishing => {
-                return Err(Reason::PublicationIncomplete.err(owner.incomplete()));
-            }
+            State::Publishing => return PublicationIncomplete.fail(owner.incomplete()),
             State::Published if !owner.expected.same_paths(spec) => {
-                return Err(Reason::PublicationMoved.err(format!(
+                return PublicationMoved.fail(format!(
                     "published Profile configuration changed. {RECOVER}"
-                )));
+                ));
             }
             _ => {}
         }
     }
     let published = owner.is_some_and(|owner| owner.state == State::Published);
     if published && root.is_none() {
-        return Err(
-            Reason::PublicationDamaged.err(format!("published native root is missing. {RECOVER}"))
-        );
+        return PublicationDamaged.fail(format!("published native root is missing. {RECOVER}"));
     }
     let (expected, ids) = owner
         .filter(|_| published)
@@ -905,77 +918,75 @@ fn inspect(spec: &Spec, owner: Option<&Owner>) -> Checked<bool> {
             (&owner.expected, owner.outputs)
         });
     for output in expected.outputs(ids)? {
-        match output
-            .check()
-            .map_err(|error| Reason::OutputPathUnreadable.err(error))?
-        {
+        match output.check().reason(OutputPathUnreadable)? {
             Found::Matching if published => {}
             Found::Absent if !published => {}
             Found::Absent => {
-                return Err(Reason::PublicationDamaged
-                    .err(format!("published {} is missing. {RECOVER}", output.label)));
+                return PublicationDamaged
+                    .fail(format!("published {} is missing. {RECOVER}", output.label));
             }
             _ if published => {
-                return Err(Reason::PublicationDamaged.err(format!(
+                return PublicationDamaged.fail(format!(
                     "published {} does not match ownership. {RECOVER}",
                     output.label
-                )));
+                ));
             }
             _ => {
-                return Err(Reason::OccupiedOutput.err(format!(
+                return OccupiedOutput.fail(format!(
                     "{} conflicts with an existing file or symlink. Move the conflicting entry before applying.",
                     output.label
-                )));
+                ));
             }
         }
     }
-    if let Some(generation) = owner.and_then(|owner| owner.assets.last()) {
-        for (output, _) in generation.outputs(expected) {
-            if output.check() != Ok(Found::Matching) {
-                return Err(Reason::PublicationDamaged.err(format!(
-                    "compiled asset at {:?} is missing, replaced or unreadable. {RECOVER}",
-                    output.path
-                )));
-            }
+    for (output, _) in owner
+        .and_then(|owner| owner.assets.last())
+        .into_iter()
+        .flat_map(|generation| generation.outputs(expected))
+    {
+        if output.check() != Ok(Found::Matching) {
+            return PublicationDamaged.fail(format!(
+                "compiled asset at {:?} is missing, replaced or unreadable. {RECOVER}",
+                output.path
+            ));
         }
     }
     Ok(published)
 }
 
 fn stage<'a>(output: &'a Output, token: &str) -> Checked<Staged<'a>> {
-    let dir = open_dir(parent(&output.path), true, output.label)
-        .map_err(|e| Reason::OutputPathUnreadable.err(e))?
-        .expect("created output directory");
+    let dir = create_dir(parent(&output.path), OutputPathUnreadable, output.label)?;
     Staged::new(dir, output.stage_name(token), output.contents())
-        .map_err(|e| Reason::OperationFailed.io(output.label, e))
+        .io_err(OperationFailed, output.label)
 }
 
 fn clean_outputs(owner: &Owner, dry_run: bool) -> Checked<(Vec<String>, bool, bool)> {
     let mut issues = Vec::new();
     let mut incomplete = false;
     let mut matched = false;
+    let prefix = owner.expected.command_prefix();
     let mut remove = |output: Output, prior: Option<Output>| {
-        let result = output.remove(
+        let is_overlay = output.label == OVERLAY;
+        let message = match output.remove(
             prior.as_ref(),
             &owner.publication,
             dry_run,
             owner.version == VERSION,
-        );
-        let message = match result {
-            Err(error) => {
+        ) {
+            Err(e) => {
                 incomplete = true;
-                if output.label == "project overlay" {
-                    output.overlay_conflict(Some(error))
+                if is_overlay {
+                    output.overlay_conflict(Some(e))
                 } else {
-                    error
+                    e
                 }
             }
-            Ok(result) => {
-                matched |= result.matched;
-                if result.conflict.is_none() {
+            Ok(removal) => {
+                matched |= removal.matched;
+                if removal.conflict.is_none() {
                     return;
                 }
-                if output.label == "project overlay" {
+                if is_overlay {
                     incomplete = true;
                     output.overlay_conflict(None)
                 } else {
@@ -986,15 +997,11 @@ fn clean_outputs(owner: &Owner, dry_run: bool) -> Checked<(Vec<String>, bool, bo
                 }
             }
         };
-        if output.label == "project overlay" {
-            issues.push(format!(
-                "{message} Run: {} clean {}",
-                owner.expected.command_prefix(),
-                owner.profile
-            ));
+        issues.push(if is_overlay {
+            format!("{message} Run: {prefix} clean {}", owner.profile)
         } else {
-            issues.push(message);
-        }
+            message
+        });
     };
     let [spec, launcher, locator] = owner.expected.outputs(owner.outputs)?;
     let prior = owner.prior_spec.as_ref();
@@ -1021,10 +1028,9 @@ fn clean_outputs(owner: &Owner, dry_run: bool) -> Checked<(Vec<String>, bool, bo
         let (conflicts, found) = generation.clean(&owner.expected, dry_run);
         matched |= found;
         incomplete |= !conflicts.is_empty();
-        issues.extend(conflicts.into_iter().map(|issue| {
+        issues.extend(conflicts.into_iter().map(|conflict| {
             format!(
-                "{issue}. Move the conflicting entry aside, then run {} clean {}.",
-                owner.expected.command_prefix(),
+                "{conflict}. Move the conflicting entry aside, then run {prefix} clean {}.",
                 owner.profile
             )
         }));
@@ -1041,7 +1047,7 @@ fn clean(config: &Path, command: &Command, report: &mut Report) -> Checked<()> {
         return Ok(());
     };
     if let Some(path) = &command.project {
-        return recovery::unregister(&dir, owner, path, command.dry_run, report);
+        return owner.unregister(&dir, path, command.dry_run, report);
     }
     let preview = clean_outputs(&owner, true)?;
     report.set(
@@ -1054,46 +1060,48 @@ fn clean(config: &Path, command: &Command, report: &mut Report) -> Checked<()> {
     );
     if owner.state == State::Published && !preview.2 {
         if !preview.0.is_empty() {
-            report.problem(Reason::CleanupFailed, &preview.0.join("\npryce: "));
+            report.problem(CleanupFailed, &preview.0.join("\npryce: "));
             return Err(Failure::reported());
         }
-        if root_identity(&owner.expected.root)?.is_some_and(|id| Some(id) != owner.root_id) {
-            return Err(Reason::Ownership.err("native root conflicts with Profile ownership"));
-        }
+        Ownership.check(
+            !root_identity(&owner.expected.root)?.is_some_and(|id| Some(id) != owner.root_id),
+            ROOT_CONFLICT,
+        )?;
     }
-    recovery::clean_intent(&dir, &mut owner, command.dry_run)?;
+    owner.clean_intent(&dir, command.dry_run)?;
     let spec = &owner.expected;
+    spec.report_outputs(report, command.dry_run);
+    let paths: Vec<_> = owner
+        .registered_projects()
+        .map(|(id, project)| {
+            let path = spec.project_path(id);
+            if command.dry_run {
+                report.line(format_args!(
+                    "Project root: {:?}\nManaged overlay path: {path:?}",
+                    project.root
+                ));
+            }
+            path
+        })
+        .collect();
+    report.set("project_paths", paths);
     if command.dry_run {
-        report.line("Would clean matching registered outputs.");
-        if !preview.2 {
-            report.line("Would unregister projects and revoke recovery eligibility. Native state is preserved.");
-        }
+        report.heading(if preview.2 {
+            "Would clean matching registered outputs."
+        } else {
+            "Would clean matching registered outputs.\nWould unregister projects and revoke recovery eligibility. Native state is preserved."
+        });
         if owner.backup.is_some() {
             report.set("recovery", "would_revoke");
         }
-    } else {
-        report.set("cleanup", "pending");
-    }
-    spec.report_outputs(report, command.dry_run);
-    let mut paths = Vec::new();
-    for (id, project) in owner.registered_projects() {
-        let path = project::path(&spec.data_dir, id, &spec.profile);
-        if command.dry_run {
-            report.line(format_args!(
-                "Project root: {:?}\nManaged overlay path: {path:?}",
-                project.root
-            ));
-        }
-        paths.push(path);
-    }
-    report.set("project_paths", paths);
-    if command.dry_run {
         for generation in &owner.assets {
             let dir = spec.asset_dir(&generation.token);
-            for path in generation.files.keys() {
-                report.line(format_args!("Managed asset path: {:?}", dir.join(path)));
-            }
+            generation.files.keys().for_each(|path| {
+                report.line(format_args!("Managed asset path: {:?}", dir.join(path)))
+            });
         }
+    } else {
+        report.set("cleanup", "pending");
     }
     let (issues, incomplete, _) = if command.dry_run {
         preview
@@ -1118,12 +1126,14 @@ fn clean(config: &Path, command: &Command, report: &mut Report) -> Checked<()> {
         );
     }
     if !issues.is_empty() {
-        let reason = if !command.dry_run && !incomplete {
-            Reason::CleanupPartial
-        } else {
-            Reason::CleanupFailed
-        };
-        report.problem(reason, &issues.join("\npryce: "));
+        report.problem(
+            if !command.dry_run && !incomplete {
+                CleanupPartial
+            } else {
+                CleanupFailed
+            },
+            &issues.join("\npryce: "),
+        );
         return Err(Failure::reported());
     }
     if !command.dry_run {
@@ -1133,8 +1143,10 @@ fn clean(config: &Path, command: &Command, report: &mut Report) -> Checked<()> {
 }
 
 fn current_exe() -> Checked<PathBuf> {
-    env::current_exe()
-        .map_err(|e| Reason::OperationFailed.io("cannot resolve the current Pryce executable", e))
+    env::current_exe().io_err(
+        OperationFailed,
+        "cannot resolve the current Pryce executable",
+    )
 }
 
 fn resolve_bindings<T>(
@@ -1166,7 +1178,6 @@ struct Desired {
     assets: Option<AssetGeneration>,
     project: Option<String>,
     project_issue: Option<Failure>,
-    project_proxy: Option<String>,
     report: String,
 }
 
@@ -1183,13 +1194,13 @@ impl Desired {
             resolve::base(layers, &spec.config_dir, &spec.root, history)
         })?;
         let files = assets::read_sources(&spec.config_dir, &plan.assets).map_err(|failure| {
-            if failure.reason == Reason::ConfigUnreadable {
+            if failure.reason == ConfigUnreadable {
                 failure
             } else {
                 failure.with_detail(|detail| format!("configuration error: {detail}"))
             }
         })?;
-        let assets_changed = owner
+        let changed = owner
             .and_then(|owner| owner.assets.last().map(|last| (owner, last)))
             .map_or(
                 !plan.assets.is_empty() || !files.is_empty(),
@@ -1199,10 +1210,10 @@ impl Desired {
             spec.generation.clone_from(&owner.expected.generation);
             spec.projects.clone_from(&owner.expected.projects);
         }
-        if plan != *last || assets_changed {
+        if plan != *last || changed {
             spec.generation = Some(fs::token());
         }
-        let assets = assets_changed.then(|| AssetGeneration {
+        let assets = changed.then(|| AssetGeneration {
             token: spec.generation.clone().expect("new generation"),
             files: files
                 .into_iter()
@@ -1218,7 +1229,6 @@ impl Desired {
             report,
             project: None,
             project_issue: None,
-            project_proxy: None,
         };
         if let Some(path) = path {
             desired.resolve_project(path)?;
@@ -1228,39 +1238,22 @@ impl Desired {
 
     fn resolve_project(&mut self, path: &Path) -> Checked<()> {
         let spec = &mut self.spec;
-        let root = project::canonical(path, false).map_err(|error| {
-            Reason::ProjectInvalidPath.err(format!("project configuration error: {error}"))
-        })?;
+        let root = project::canonical(path, false)
+            .map_err(|e| ProjectInvalidPath.err(format!("project configuration error: {e}")))?;
         let id = project::id(&root);
-        let previous = spec.projects.get(&id);
-        if previous.is_some_and(|project| project.root != root) {
-            return Err(Reason::ProjectIdCollision
-                .err("project ID collides with a different registered root"));
-        }
+        spec.check_project_id(&id, &root)?;
         let (mut overlay, sources) =
             resolve::overlay_sources(&spec.config_dir, &spec.profile, &root, &id, &spec.plan)
                 .map_err(|failure| {
-                    failure.with_detail(|error| format!("project configuration error: {error}"))
+                    failure.with_detail(|e| format!("project configuration error: {e}"))
                 })?;
-        overlay.generation.clone_from(&spec.generation);
-        self.project_proxy.clone_from(&overlay.proxy);
-        let output = spec.project_output(&id)?;
-        let status = match output.check_overlay() {
-            Ok(true) => "missing",
-            Ok(false) if previous.is_some_and(|project| project.overlay == overlay) => "current",
-            Ok(false) => "outdated",
-            Err(failure) => {
-                self.project_issue = Some(failure);
-                "unknown"
-            }
-        };
+        let (status, _, issue) = spec.overlay_state(&id, &mut overlay)?;
+        self.project_issue = issue;
         let matched = project::nearest(&spec.projects, &root).map_or_else(
             || "none".into(),
             |(_, project)| format!("{:?}", project.root),
         );
-        self.report.push_str(&format!(
-            "\nProject ID: {id}\nProject root: {root:?}\nMatched project root: {matched}\nProject overlay: {status}\n{sources}"
-        ));
+        self.report.push_str(&format!("\nProject ID: {id}\nProject root: {root:?}\nMatched project root: {matched}\nProject overlay: {status}\n{sources}"));
         if matches!(status, "missing" | "outdated") {
             spec.projects.insert(
                 id.clone(),
@@ -1279,13 +1272,13 @@ impl Desired {
         if self.published {
             recovery::check_binding(&self.before, &self.spec.plan)?;
         }
-        pi::compare_models(
+        pi::diff(
             &self.spec.root,
             &self.before,
             &self.spec.plan,
             !self.published,
         )
-        .map_err(|failure| failure.with_detail(|error| self.spec.native_error(error)))
+        .map_err(|failure| failure.with_detail(|e| self.spec.native_error(e)))
     }
 }
 
@@ -1315,23 +1308,21 @@ fn apply_preflight(
         && let Ok(root) = project::canonical(path, false)
     {
         let id = project::id(&root);
-        let base = previous.filter(|_| published).map_or(spec, |o| &o.expected);
-        if base.projects.get(&id).is_some_and(|p| p.root != root) {
-            return Err(Reason::ProjectIdCollision
-                .err("project ID collides with a different registered root"));
-        }
+        let base = previous
+            .filter(|_| published)
+            .map_or(spec, |owner| &owner.expected);
+        base.check_project_id(&id, &root)?;
         base.project_output(&id)?.check_overlay()?;
     }
     if let Some(owner) = previous {
         if published {
-            recovery::check_registered_overlays(owner, None, None)?;
+            owner.check_registered_overlays(None, None)?;
         }
-        let live = owner.native_plan()?;
-        pi::compare_models(&owner.expected.root, live, live, !published)
-            .map_err(|failure| failure.with_detail(|error| owner.expected.native_error(error)))?;
+        owner.check_native()?;
     }
     let installation = if needs_install {
-        spec.installation(&layers)
+        tools::preflight(&spec.tools_dir, &spec.executable)
+            .and_then(|ready| ready.then(|| resolve::install_policy(&layers)).transpose())
     } else {
         pi.map(|()| None)
     };
@@ -1355,52 +1346,101 @@ fn apply_preflight(
 }
 
 pub fn manage(command: Command, report: &mut Report) -> Checked<()> {
-    let config_dir = config::config_dir(&command)?;
+    let config = config::config_dir(&command)?;
     match command.action {
         Action::Init => {
-            config::init(&config_dir, &command.name, command.starter, report)?;
+            config::init(&config, &command.name, command.starter, report)?;
             report.line(format_args!(
-                "Initialized Profile configuration in {config_dir:?}."
+                "Initialized Profile configuration in {config:?}."
             ));
             return Ok(());
         }
-        Action::Clean => return clean(&config_dir, &command, report),
-        _ if command.restore => return recovery::restore(&config_dir, &command, report),
+        Action::Clean => return clean(&config, &command, report),
+        _ if command.restore => return recovery::restore(&config, &command, report),
         _ => {}
     }
     report.set("publication", "failed");
-    let (spec, layers, explicit) = Spec::load(&config_dir, &command.name, current_exe()?)?;
-    let dir = lock(&spec.data_dir, &spec.profile, false, false)?;
-    let mut previous = owner(dir.as_ref(), &spec)?;
-    let apply = apply_preflight(&spec, layers, previous.as_ref(), explicit, &command)?;
-    let pending = previous.as_ref().is_some_and(recovery::pending_cleanup);
-    if command.dry_run || (apply.next.is_none() && !command.install && !pending) {
-        if apply.next.is_none() {
-            report.set("publication", "current");
+    let (mut spec, layers, explicit) = Spec::load(&config, &command.name, current_exe()?)?;
+    let mut dir = lock(&spec.data_dir, &spec.profile, false, false)?;
+    let read_owner = |dir: Option<&Dir>, spec: &Spec| {
+        dir.map(|dir| Owner::read(dir, &spec.data_dir, &spec.profile, Some(&spec.config_dir)))
+            .transpose()
+            .map(Option::flatten)
+    };
+    let mut previous = read_owner(dir.as_ref(), &spec)?;
+    let mut apply = apply_preflight(&spec, layers, previous.as_ref(), explicit, &command)?;
+    let need_write = !command.dry_run
+        && (apply.next.is_some()
+            || command.install
+            || previous.as_ref().is_some_and(Owner::pending_cleanup));
+    if need_write {
+        drop(dir);
+        let exclusive = lock(&spec.data_dir, &spec.profile, true, true)?
+            .expect("created Profile lock directory");
+        let (refreshed, layers, explicit) = Spec::load(&config, &command.name, spec.pryce.clone())?;
+        if refreshed.data_dir != spec.data_dir || !refreshed.same_paths(&spec) {
+            return PublicationOther.fail(
+                "Profile paths changed during apply. Retry with the intended configuration.",
+            );
         }
-        if command.dry_run {
-            if let Some(owner) = &mut previous {
-                recovery::await_cleanup(None, owner, report)?;
-                if apply.desired.assets.is_some()
-                    && let Some(expiring) = owner.assets.iter().rev().nth(1)
-                {
-                    recovery::prune_asset(owner, expiring, true)?;
-                }
-            }
-            if command.install {
-                if apply.installation.is_some() {
-                    report.set("installation", "would_install");
-                    report.line("Would install Pi in the default tool directory.");
-                } else {
-                    report.set("installation", "reused");
-                    report.line("Would reuse the available Pi executable.");
-                }
-            }
+        spec = refreshed;
+        previous = read_owner(Some(&exclusive), &spec)?;
+        apply = apply_preflight(&spec, layers, previous.as_ref(), explicit, &command)?;
+        dir = Some(exclusive);
+    }
+    if apply.next.is_none() {
+        report.set("publication", "current");
+    }
+    let write_dir = need_write.then(|| dir.as_ref().expect("exclusive lock"));
+    if (command.dry_run || need_write)
+        && let Some(owner) = &mut previous
+    {
+        owner.await_cleanup(write_dir, report)?;
+        if command.dry_run
+            && apply.desired.assets.is_some()
+            && let Some(expired) = owner.assets.iter().rev().nth(1)
+        {
+            owner.prune_asset(expired, true)?;
         }
-        report_resolution(report, &apply.desired.report);
-        if apply.next.is_none() {
-            report.line("Profile is already current.");
+    }
+    if command.install {
+        let (status, message) = if command.dry_run {
+            if apply.installation.is_some() {
+                (
+                    "would_install",
+                    "Would install Pi in the default tool directory.",
+                )
+            } else {
+                ("reused", "Would reuse the available Pi executable.")
+            }
         } else {
+            let installed = match apply.installation {
+                Some((proxies, choice)) => {
+                    report.set("installation", "failed");
+                    tools::install(
+                        &spec.tools_dir,
+                        &spec.executable,
+                        &proxies,
+                        choice.as_deref(),
+                    )?
+                }
+                None => false,
+            };
+            if installed {
+                ("installed", "Installed Pi in the default tool directory.")
+            } else {
+                ("reused", "Reused the available Pi executable.")
+            }
+        };
+        report.set("installation", status);
+        report.line(message);
+    }
+    if !apply.desired.report.trim().is_empty() {
+        report.line(apply.desired.report.trim());
+    }
+    match (apply.next, write_dir) {
+        (None, _) => report.line("Profile is already current."),
+        (Some(_), None) => {
             report.set("publication", "would_publish");
             report.line("Would publish Profile outputs.");
             spec.report_outputs(report, true);
@@ -1409,72 +1449,20 @@ pub fn manage(command: Command, report: &mut Report) -> Checked<()> {
                 spec.executable, spec.root
             ));
         }
-        return Ok(());
-    }
-    drop(dir);
-    let dir =
-        lock(&spec.data_dir, &spec.profile, true, true)?.expect("created Profile lock directory");
-    let (refreshed, layers, explicit) = Spec::load(&config_dir, &command.name, spec.pryce.clone())?;
-    if refreshed.data_dir != spec.data_dir || !refreshed.same_paths(&spec) {
-        return Err(Reason::PublicationOther
-            .err("Profile paths changed during apply. Retry with the intended configuration."));
-    }
-    let mut previous = owner(Some(&dir), &refreshed)?;
-    let Apply {
-        desired,
-        next,
-        installation,
-    } = apply_preflight(&refreshed, layers, previous.as_ref(), explicit, &command)?;
-    if next.is_none() {
-        report.set("publication", "current");
-    }
-    if let Some(owner) = &mut previous {
-        recovery::await_cleanup(Some(&dir), owner, report)?;
-    }
-    if command.install {
-        let installed = if let Some((proxies, choice)) = installation {
-            report.set("installation", "failed");
-            tools::install(
-                &refreshed.tools_dir,
-                &refreshed.executable,
-                &proxies,
-                choice.as_deref(),
-            )?
-        } else {
-            false
-        };
-        report.set(
-            "installation",
-            if installed { "installed" } else { "reused" },
-        );
-        report.line(if installed {
-            "Installed Pi in the default tool directory."
-        } else {
-            "Reused the available Pi executable."
-        });
-    }
-    report_resolution(report, &desired.report);
-    if let Some(next) = next {
-        if let Some(owner) = &mut previous {
-            recovery::reconcile_legacy(&dir, owner)?;
+        (Some(next), Some(dir)) => {
+            if let Some(owner) = &mut previous {
+                owner.reconcile_legacy(dir)?;
+            }
+            next.execute(dir, previous.is_none(), report)?;
+            let verb = if apply.desired.published {
+                "Updated Profile plan for"
+            } else {
+                "Published Profile launcher at"
+            };
+            report.line(format_args!("{verb} {:?}.", apply.desired.spec.launcher));
         }
-        next.execute(&dir, previous.is_none(), report)?;
-        let launcher = &desired.spec.launcher;
-        if desired.published {
-            report.line(format_args!("Updated Profile plan for {launcher:?}."));
-        } else {
-            report.line(format_args!("Published Profile launcher at {launcher:?}."));
-        }
-    } else {
-        report.line("Profile is already current.");
     }
     Ok(())
-}
-
-fn report_resolution(report: &mut Report, resolution: &str) {
-    if !resolution.trim().is_empty() {
-        report.line(resolution.trim());
-    }
 }
 
 fn invoked_entry(invoked: &Path) -> Result<PathBuf> {
@@ -1488,21 +1476,22 @@ fn invoked_entry(invoked: &Path) -> Result<PathBuf> {
             .find(|candidate| candidate.is_file() && fs::executable(candidate))
             .ok_or("Profile launcher is missing from PATH. Invoke its absolute path or add its bin directory to PATH.")?
     };
-    let directory = selected
+    let dir = selected
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let directory = std::fs::canonicalize(directory)
+    let dir = std::fs::canonicalize(dir)
         .map_err(|e| fs::error("cannot resolve the launcher directory", e))?;
-    Ok(directory.join(selected.file_name().expect("validated launcher name")))
+    Ok(dir.join(selected.file_name().expect("validated launcher name")))
 }
 
 fn read_locator(dir: &Dir, name: &str) -> Result<Locator> {
     let locator: Locator = record(dir, &locator_name(name), "locator")?
         .ok_or_else(|| format!("Profile locator is missing. {RECOVER}"))?;
-    if locator.version != VERSION {
-        return Err(format!("unsupported locator version. {RECOVER}"));
-    }
+    ensure(
+        locator.version == VERSION,
+        format!("unsupported locator version. {RECOVER}"),
+    )?;
     if locator.profile != name || !fs::absolute(&locator.spec) {
         return Err(format!(
             "locator Profile or launch spec path does not match. {RECOVER}"
@@ -1545,49 +1534,48 @@ fn project_selection(spec: &Spec) -> Result<Option<&Overlay>> {
             remedy()
         )),
         Ok(Found::Replaced) => Err(output.overlay_conflict(None)),
-        Err(error) => Err(output.overlay_conflict(Some(error))),
+        Err(e) => Err(output.overlay_conflict(Some(e))),
     }
 }
 
 pub fn launch(invoked: &Path, args: Vec<OsString>) -> Result<()> {
+    let recover = |message: &str| format!("{message}. {RECOVER}");
+    let recover_owner = |message: &str| format!("{message}. {RECOVER_OWNER}");
     let name = invoked.file_name().and_then(|name| name.to_str()).filter(|name| valid_name(name))
         .ok_or("invalid Profile launcher name. Invoke the launcher created by 'pryce apply <profile>'.")?;
     let path = invoked_entry(invoked)?;
-    let bin = open_dir(parent(&path), false, "cannot inspect launcher directory")?
-        .ok_or_else(|| format!("launcher directory is missing. {RECOVER}"))?;
+    let bin = Dir::open(parent(&path), false)
+        .map_err(|e| fs::error("cannot inspect launcher directory", e))?
+        .ok_or_else(|| recover("launcher directory is missing"))?;
     let locator = read_locator(&bin, name)?;
     let data = locator
         .spec
         .ancestors()
         .nth(4)
-        .filter(|data| spec_path(data, name) == locator.spec)
-        .ok_or_else(|| {
-            format!("locator points outside the Profile's launch spec path. {RECOVER}")
-        })?;
+        .filter(|dir| spec_path(dir, name) == locator.spec)
+        .ok_or_else(|| recover("locator points outside the Profile's launch spec path"))?;
     let lock = lock(data, name, false, false)
         .map_err(|e| e.detail)?
-        .ok_or_else(|| format!("Profile ownership directory is missing. {RECOVER_OWNER}"))?;
-    if read_locator(&bin, name)? != locator {
-        return Err(format!("locator changed during launch. {RECOVER}"));
-    }
+        .ok_or_else(|| recover_owner("Profile ownership directory is missing"))?;
+    ensure(
+        read_locator(&bin, name)? == locator,
+        recover("locator changed during launch"),
+    )?;
     let owner = Owner::read(&lock, data, name, None)
         .map_err(|e| e.detail)?
-        .ok_or_else(|| format!("Profile ownership record is missing. {RECOVER_OWNER}"))?;
-    if owner.state != State::Published {
-        return Err(owner.incomplete());
-    }
+        .ok_or_else(|| recover_owner("Profile ownership record is missing"))?;
+    ensure(owner.state == State::Published, owner.incomplete())?;
     let spec = &owner.expected;
-    if path != spec.launcher || spec.pryce != current_exe().map_err(|e| e.detail)? {
-        return Err(format!(
-            "launcher, launch spec and ownership record do not match. {RECOVER}"
-        ));
-    }
+    ensure(
+        path == spec.launcher && spec.pryce == current_exe().map_err(|e| e.detail)?,
+        recover("launcher, launch spec and ownership record do not match"),
+    )?;
     inspect(spec, Some(&owner)).map_err(|e| e.detail)?;
     let explicit = spec.executable != spec.tools_dir.join("pi/current/bin/pi");
-    tools::check_pi(&spec.executable, explicit).map_err(|error| {
+    tools::check_pi(&spec.executable, explicit).map_err(|e| {
         format!(
             "{} If changing the published path, clean the Profile before applying again.",
-            error.detail
+            e.detail
         )
     })?;
     let mut host = process::Command::new(&spec.executable);
@@ -1595,18 +1583,12 @@ pub fn launch(invoked: &Path, args: Vec<OsString>) -> Result<()> {
     pi::prepare(
         &mut host,
         &args,
-        &spec.config_dir,
-        &spec.root,
+        (&spec.config_dir, &spec.root),
         &spec.plan,
         overlay.and_then(|overlay| overlay.selection.as_deref()),
     )
-    .map_err(|error| spec.native_error(error))?;
-    let asset_dir = spec.asset_dir(
-        owner
-            .assets
-            .last()
-            .map_or("", |generation| &generation.token),
-    );
+    .map_err(|e| spec.native_error(e))?;
+    let asset_dir = spec.asset_dir(owner.assets.last().map_or("", |asset| &asset.token));
     pi::asset_args(
         &mut host,
         &asset_dir,
