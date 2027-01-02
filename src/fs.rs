@@ -32,6 +32,12 @@ pub fn error(label: &str, cause: io::Error) -> String {
     format!("{label}: {cause}")
 }
 
+pub fn fnv64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
 pub fn optional<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -100,8 +106,8 @@ fn open_checked(path: &Path, expected: &Metadata) -> io::Result<File> {
         .read(true)
         .custom_flags(NONBLOCK)
         .open(path)?;
-    if Identity::from(&file.metadata()?) != Identity::from(expected)
-        || Identity::from(&fs::symlink_metadata(path)?) != Identity::from(expected)
+    let id = Identity::from(expected);
+    if Identity::from(&file.metadata()?) != id || Identity::from(&fs::symlink_metadata(path)?) != id
     {
         return Err(changed());
     }
@@ -115,31 +121,30 @@ impl Dir {
     pub fn open(path: &Path, create: bool) -> io::Result<Option<Self>> {
         let mut dir = Self(File::open("/")?);
         for part in path.components() {
-            match part {
+            let name = match part {
                 Component::RootDir => continue,
-                Component::Normal(name) => {
-                    let next = dir.entry(name);
-                    let mut metadata = optional(fs::symlink_metadata(&next))?;
-                    if metadata.is_none() && create {
-                        match mkdir(&next) {
-                            Ok(()) => dir.sync()?,
-                            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                            Err(e) => return Err(e),
-                        }
-                        metadata = Some(fs::symlink_metadata(&next)?);
-                    }
-                    let Some(metadata) = metadata else {
-                        return Ok(None);
-                    };
-                    if !metadata.is_dir() {
-                        return Err(io::Error::other(
-                            "directory path contains a symlink or non-directory",
-                        ));
-                    }
-                    dir = Self(open_checked(&next, &metadata)?);
-                }
+                Component::Normal(name) => name,
                 _ => return Err(changed()),
+            };
+            let next = dir.entry(name);
+            let mut metadata = optional(fs::symlink_metadata(&next))?;
+            if metadata.is_none() && create {
+                match mkdir(&next) {
+                    Ok(()) => dir.sync()?,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e),
+                }
+                metadata = Some(fs::symlink_metadata(&next)?);
             }
+            let Some(metadata) = metadata else {
+                return Ok(None);
+            };
+            if !metadata.is_dir() {
+                return Err(io::Error::other(
+                    "directory path contains a symlink or non-directory",
+                ));
+            }
+            dir = Self(open_checked(&next, &metadata)?);
         }
         Ok(Some(dir))
     }
@@ -150,6 +155,10 @@ impl Dir {
 
     pub fn sync(&self) -> io::Result<()> {
         self.0.sync_all()
+    }
+
+    pub fn remove_file(&self, path: &Path) -> io::Result<()> {
+        fs::remove_file(path).and_then(|()| self.sync())
     }
 
     pub fn lock(&self, exclusive: bool) -> io::Result<()> {
@@ -203,20 +212,38 @@ pub fn file_identity(path: &Path) -> io::Result<Option<Identity>> {
         .transpose()
 }
 
-pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let Some(file) = open_regular(path)? else {
-        return Ok(None);
+pub enum Verified {
+    Absent,
+    Valid(Vec<u8>),
+    Changed,
+}
+
+pub fn read_verified(path: &Path, id: Identity, checksum: u64) -> io::Result<Verified> {
+    match file_identity(path)? {
+        None => return Ok(Verified::Absent),
+        Some(found) if found != id => return Ok(Verified::Changed),
+        Some(_) => {}
+    }
+    let Some(bytes) = read(path)?.filter(|bytes| fnv64(bytes) == checksum) else {
+        return Ok(Verified::Changed);
     };
-    read_bounded(file).map(Some)
+    Ok(if file_identity(path)? == Some(id) {
+        Verified::Valid(bytes)
+    } else {
+        Verified::Changed
+    })
+}
+
+pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    open_regular(path)?.map(read_bounded).transpose()
 }
 
 fn read_bounded(file: File) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(FILE_LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > FILE_LIMIT {
-        return Err(changed());
-    }
-    Ok(bytes)
+    (bytes.len() as u64 <= FILE_LIMIT)
+        .then_some(bytes)
+        .ok_or_else(changed)
 }
 
 pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -251,14 +278,13 @@ pub fn token() -> String {
 }
 
 pub fn valid_token(value: &str) -> bool {
-    let Some((pid, time)) = value.split_once('-') else {
-        return false;
-    };
-    pid.parse::<u32>().is_ok()
-        && time.parse::<u128>().is_ok()
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+    value.split_once('-').is_some_and(|(pid, time)| {
+        pid.parse::<u32>().is_ok()
+            && time.parse::<u128>().is_ok()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'-')
+    })
 }
 
 fn cpath(path: &Path) -> io::Result<CString> {
@@ -267,9 +293,7 @@ fn cpath(path: &Path) -> io::Result<CString> {
 
 pub fn executable(path: &Path) -> bool {
     const X_OK: c_int = 1;
-    let Ok(path) = cpath(path) else { return false };
-    // The CString remains valid for the call.
-    unsafe { access(path.as_ptr(), X_OK) == 0 }
+    cpath(path).is_ok_and(|path| unsafe { access(path.as_ptr(), X_OK) == 0 })
 }
 
 pub fn publish_file(from: &Path, to: &Path) -> io::Result<()> {
@@ -282,11 +306,9 @@ pub fn exchange(from: &Path, to: &Path) -> io::Result<()> {
 
 fn rename(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     const AT_FDCWD: c_int = -100;
-    let from = cpath(from)?;
-    let to = cpath(to)?;
-    // Both paths remain valid for the call.
-    let result = unsafe { renameat2(AT_FDCWD, from.as_ptr(), AT_FDCWD, to.as_ptr(), flags) };
-    if result == 0 {
+    let (from, to) = (cpath(from)?, cpath(to)?);
+    // Both CStrings stay alive across the syscall.
+    if unsafe { renameat2(AT_FDCWD, from.as_ptr(), AT_FDCWD, to.as_ptr(), flags) } == 0 {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
@@ -326,13 +348,9 @@ impl Contents<'_> {
 
     pub fn matches(&self, path: &Path, metadata: &Metadata) -> io::Result<bool> {
         match self {
-            Self::File(bytes) if metadata.is_file() => {
-                if metadata.len() != bytes.len() as u64 {
-                    return Ok(false);
-                }
-                Ok(read_bounded(open_checked(path, metadata)?)? == *bytes
-                    && Identity::from(&fs::symlink_metadata(path)?) == Identity::from(metadata))
-            }
+            Self::File(bytes) if metadata.is_file() => Ok(metadata.len() == bytes.len() as u64
+                && read_bounded(open_checked(path, metadata)?)? == *bytes
+                && Identity::from(&fs::symlink_metadata(path)?) == Identity::from(metadata)),
             Self::Link(target) if metadata.is_symlink() => Ok(fs::read_link(path)? == *target),
             Self::Directory => Ok(metadata.is_dir()),
             _ => Ok(false),

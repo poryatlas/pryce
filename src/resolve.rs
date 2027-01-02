@@ -1,19 +1,19 @@
 use crate::{
     Result,
     assets::Selection,
-    config,
+    config, ensure,
     fs::{self, Dir, FILE_LIMIT},
     pi,
     project::Overlay,
     proxy::{self, Proxies},
-    report::{Checked, Reason},
+    report::{Checked, MapReason, OrFail, Reason},
     valid_name,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
-    fmt::Write,
+    fmt::{self, Write},
     io::Read,
     os::unix::fs::MetadataExt,
     path::Path,
@@ -38,12 +38,6 @@ pub struct Model {
     pub thinking_level_map: Option<BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compat: Option<Compat>,
-}
-
-impl Model {
-    fn customized(&self) -> bool {
-        self.reasoning.is_some() || self.thinking_level_map.is_some() || self.compat.is_some()
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -203,7 +197,7 @@ fn select_assets(
             .entry(kind.into())
             .or_insert_with(|| inherited.cloned().unwrap_or_default());
         let known = |id: &str| match inherited {
-            Some(ids) => ids.iter().any(|allowed| allowed == id),
+            Some(ids) => ids.iter().any(|item| item == id),
             None if kind == "playbooks" => id
                 .split_once('/')
                 .is_some_and(|(category, name)| valid_name(category) && valid_name(name)),
@@ -240,41 +234,38 @@ impl Sources {
     }
 }
 
-impl std::fmt::Display for Sources {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Sources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (index, entry) in self.0.iter().enumerate() {
             if index > 0 {
-                out.write_str(if entry.continuation { "; " } else { "\n" })?;
+                f.write_str(if entry.continuation { "; " } else { "\n" })?;
             }
-            write!(out, "{}: {}", entry.field, entry.source)?;
+            write!(f, "{}: {}", entry.field, entry.source)?;
         }
         Ok(())
     }
 }
 
 fn report_assets(report: &mut Sources, prefix: &str, sources: AssetSources) {
-    for (kind, sources) in sources {
-        report.add(format!("{prefix}{kind} sources"), sources.join(", "));
+    for (kind, entries) in sources {
+        report.add(format!("{prefix}{kind} sources"), entries.join(", "));
     }
 }
 
 fn env_name(name: &str) -> bool {
     !name.is_empty()
-        && name
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit()))
+        && name.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_alphabetic() || byte == b'_' || (index > 0 && byte.is_ascii_digit())
+        })
 }
 
 fn control(name: &str) -> bool {
-    [
+    const PREFIXES: [&str; 10] = [
         "PRYCE_", "T3_", "PI_", "OMP_", "DSH_", "XDG_", "LD_", "DYLD_", "NODE_", "BUN_",
-    ]
-    .iter()
-    .any(|prefix| name.starts_with(prefix))
-        || ["PROXY", "TERM", "SSH_"]
-            .iter()
-            .any(|part| name.contains(part))
+    ];
+    const CONTAINS: [&str; 3] = ["PROXY", "TERM", "SSH_"];
+    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || CONTAINS.iter().any(|token| name.contains(token))
         || matches!(
             name,
             "PATH" | "HOME" | "SHELL" | "ENV" | "BASH_ENV" | "IFS" | "TMPDIR"
@@ -282,22 +273,23 @@ fn control(name: &str) -> bool {
 }
 
 fn env_setting(name: &str) -> bool {
+    const SENSITIVE: [&str; 9] = [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASSWD",
+        "PASSWORD",
+        "CREDENTIAL",
+        "AUTH",
+        "ENDPOINT",
+        "URL",
+    ];
     let upper = name.to_ascii_uppercase();
     env_name(name)
         && !control(&upper)
-        && ![
-            "KEY",
-            "TOKEN",
-            "SECRET",
-            "PASSWD",
-            "PASSWORD",
-            "CREDENTIAL",
-            "AUTH",
-            "ENDPOINT",
-            "URL",
-        ]
-        .iter()
-        .any(|part| upper.split('_').any(|word| word == *part))
+        && !SENSITIVE
+            .iter()
+            .any(|word| upper.split('_').any(|part| part == *word))
 }
 
 fn endpoint(value: &str) -> bool {
@@ -309,7 +301,7 @@ fn endpoint(value: &str) -> bool {
         && proxy::authority(authority, false)
         && path
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"/-._~".contains(&b))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte))
 }
 
 fn validate_account(name: &str, account: &Account) -> Result<()> {
@@ -367,9 +359,8 @@ pub fn install_policy(
         .or(local.common.proxy.as_ref())
         .or(global.hosts.pi.proxy.as_ref())
         .or(global.common.proxy.as_ref());
-    proxy::validate(&local.proxies, choice.map(String::as_str)).map_err(|error| {
-        Reason::InstallPolicy.err(format!("Global L1/L2 install policy: {error}"))
-    })?;
+    proxy::validate(&local.proxies, choice.map(String::as_str))
+        .map_err(|e| Reason::InstallPolicy.err(format!("Global L1/L2 install policy: {e}")))?;
     Ok((local.proxies.clone(), choice.cloned()))
 }
 
@@ -386,6 +377,8 @@ fn check_proxy_choice(proxies: &Proxies, choice: &str, source: &str, inherit: bo
 pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan, Sources)> {
     let mut report = Sources::default();
     let mut catalog = BTreeMap::new();
+    let mut bindings = BTreeMap::new();
+    let mut environment = BTreeMap::new();
     for (source, models) in [
         ("L1 config.toml", global.models),
         ("L2 config.local.toml", local.models),
@@ -413,8 +406,6 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
             catalog.insert(alias, (model, source));
         }
     }
-    let mut bindings = BTreeMap::new();
-    let mut environment = BTreeMap::new();
     for (source, accounts, env, unset) in [
         (
             "L2 config.local.toml",
@@ -430,7 +421,7 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         ),
     ] {
         for (alias, account) in accounts {
-            validate_account(&alias, &account).map_err(|error| format!("{source}: {error}"))?;
+            validate_account(&alias, &account).map_err(|e| format!("{source}: {e}"))?;
             bindings.insert(alias, (account, source));
         }
         if unset.iter().any(|key| env.contains_key(key)) {
@@ -440,13 +431,13 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         }
         for (key, value) in env
             .into_iter()
-            .map(|(k, v)| (k, Some(v)))
-            .chain(unset.into_iter().map(|k| (k, None)))
+            .map(|(key, value)| (key, Some(value)))
+            .chain(unset.into_iter().map(|key| (key, None)))
         {
             if !env_setting(&key)
                 || value
                     .as_ref()
-                    .is_some_and(|v| v.chars().any(char::is_control))
+                    .is_some_and(|value| value.chars().any(char::is_control))
             {
                 return Err(format!(
                     "invalid or reserved environment setting in {source}. Use non-secret process settings."
@@ -455,7 +446,6 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
             environment.insert(key, (value, source));
         }
     }
-
     if bindings.values().any(|(account, _)| {
         account
             .key_env
@@ -470,17 +460,25 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         proxies: local.proxies,
         ..Plan::default()
     };
-    proxy::validate(&plan.proxies, None)
-        .map_err(|error| format!("L2 config.local.toml: {error}"))?;
-    proxy::validate(&private.proxies, None)
-        .map_err(|error| format!("L4 Profile local TOML: {error}"))?;
+    proxy::validate(&plan.proxies, None).map_err(|e| format!("L2 config.local.toml: {e}"))?;
+    proxy::validate(&private.proxies, None).map_err(|e| format!("L4 Profile local TOML: {e}"))?;
     plan.proxies.extend(private.proxies);
     for (key, (value, source)) in environment {
         report.add(format!("Environment {key}"), source);
         plan.env.insert(key, value);
     }
+    let pi = local.hosts.pi;
+    let local_pi = Settings {
+        model: pi.model,
+        models: pi.models,
+        proxy: pi.proxy,
+        skills: pi.skills,
+        prompts: pi.prompts,
+        rules: pi.rules,
+        playbooks: None,
+    };
     let mut default = None;
-    let mut enabled = None::<Vec<String>>;
+    let mut enabled: Option<Vec<String>> = None;
     let mut list_sources = Vec::new();
     let mut asset_sources = AssetSources::new();
     let mut proxy_source = None;
@@ -488,18 +486,7 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         ("L1 common", global.common),
         ("L1 hosts.pi", global.hosts.pi),
         ("L2 common", local.common),
-        (
-            "L2 hosts.pi",
-            Settings {
-                model: local.hosts.pi.model,
-                models: local.hosts.pi.models,
-                proxy: local.hosts.pi.proxy,
-                skills: local.hosts.pi.skills,
-                prompts: local.hosts.pi.prompts,
-                rules: local.hosts.pi.rules,
-                playbooks: None,
-            },
-        ),
+        ("L2 hosts.pi", local_pi),
         ("L3 settings", profile.settings),
         ("L4 settings", private.settings),
     ] {
@@ -508,18 +495,13 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
                 "playbooks are unsupported in {source}. Select them in global [common]."
             ));
         }
-        select_assets(
-            &mut plan.assets,
-            &mut asset_sources,
-            [
-                ("skills", settings.skills),
-                ("prompts", settings.prompts),
-                ("rules", settings.rules),
-                ("playbooks", settings.playbooks),
-            ],
-            source,
-            None,
-        )?;
+        let lists = [
+            ("skills", settings.skills),
+            ("prompts", settings.prompts),
+            ("rules", settings.rules),
+            ("playbooks", settings.playbooks),
+        ];
+        select_assets(&mut plan.assets, &mut asset_sources, lists, source, None)?;
         if let Some(choice) = settings.proxy {
             check_proxy_choice(&plan.proxies, &choice, source, true)?;
             plan.proxy = Some(choice);
@@ -535,8 +517,8 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
             default = Some((alias, source));
         }
         if let Some(list) = settings.models {
-            let items =
-                enabled.get_or_insert_with(|| default.iter().map(|(m, _)| m.clone()).collect());
+            let items = enabled
+                .get_or_insert_with(|| default.iter().map(|(model, _)| model.clone()).collect());
             list.apply(items, &mut list_sources, "enabled model", source, known)?;
         }
     }
@@ -544,7 +526,6 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         report.add(format!("Proxy {choice}"), source);
     }
     report_assets(&mut report, "", asset_sources);
-
     let Some((selected, source)) = default else {
         return Ok((plan, report));
     };
@@ -556,7 +537,6 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
     if !enabled.contains(&selected) {
         return Err("the enabled models must include the default alias. Add it to models.".into());
     }
-
     let mut providers = BTreeMap::new();
     let mut model_ids = BTreeMap::new();
     for alias in enabled {
@@ -564,13 +544,15 @@ pub fn source((global, local, profile, private): config::Layers) -> Result<(Plan
         let (account, account_source) = bindings.get(&model.account).ok_or(
             "enabled model references an undefined account. Bind it in config.local.toml or the Profile local TOML.",
         )?;
-        if model.customized() && account.mode == Mode::Native {
+        let custom = model.reasoning.is_some()
+            || model.thinking_level_map.is_some()
+            || model.compat.is_some();
+        if custom && account.mode == Mode::Native {
             return Err(format!(
                 "Model {alias} in {model_source} has Pi options that require an explicit openai-completions account."
             ));
         }
-        let provider = &account.provider;
-        let provider_id = provider.to_ascii_lowercase();
+        let provider_id = account.provider.to_ascii_lowercase();
         if providers
             .insert(provider_id.clone(), &model.account)
             .is_some_and(|old| old != &model.account)
@@ -607,19 +589,17 @@ fn secrets(config: &Path) -> Result<BTreeMap<String, String>> {
     };
     let metadata = file.metadata().map_err(|_| invalid)?;
     // geteuid reads process metadata without taking any arguments.
-    if !metadata.is_file()
-        || metadata.uid() != unsafe { geteuid() }
-        || metadata.mode() & 0o7777 != 0o600
-    {
-        return Err(invalid.into());
-    }
+    ensure(
+        metadata.is_file()
+            && metadata.uid() == unsafe { geteuid() }
+            && metadata.mode() & 0o7777 == 0o600,
+        invalid,
+    )?;
     let mut contents = String::new();
     file.take(FILE_LIMIT + 1)
         .read_to_string(&mut contents)
         .map_err(|_| invalid)?;
-    if contents.len() as u64 > FILE_LIMIT {
-        return Err(invalid.into());
-    }
+    ensure(contents.len() as u64 <= FILE_LIMIT, invalid)?;
     toml::from_str(&contents).map_err(|_| invalid.into())
 }
 
@@ -677,23 +657,18 @@ pub fn omit_accounts(plan: &mut Plan, names: &[String]) {
 
 pub fn bind(plan: &mut Plan, previous: &Plan) -> Checked<()> {
     plan.owners.clone_from(&previous.owners);
-
     for (name, account) in &plan.accounts {
         let provider = &account.provider;
-        let claim = plan
+        if let Some((id, (old_name, old_account))) = plan
             .owners
             .iter()
-            .find(|(id, _)| id.eq_ignore_ascii_case(provider));
-        if let Some((id, (old_name, old_account))) = claim {
+            .find(|(id, _)| id.eq_ignore_ascii_case(provider))
+        {
             if account.mode == Mode::Native {
-                return Err(Reason::NativeBinding.err(
-                    "Pi provider ID belongs to an explicit binding. Select a different native provider.",
-                ));
+                return Reason::NativeBinding.fail("Pi provider ID belongs to an explicit binding. Select a different native provider.");
             }
             if id != provider || old_name != name || old_account != account {
-                return Err(Reason::NativeBinding.err(
-                    "Pi provider ID already belongs to another binding. Choose a new custom provider ID.",
-                ));
+                return Reason::NativeBinding.fail("Pi provider ID already belongs to another binding. Choose a new custom provider ID.");
             }
         } else if account.mode != Mode::Native {
             plan.owners
@@ -710,28 +685,26 @@ pub fn base(
     previous: &Plan,
 ) -> Checked<(Plan, String)> {
     let (mut plan, sources) = source(layers)
-        .map_err(|error| Reason::ConfigInvalid.err(format!("configuration error: {error}")))?;
+        .map_err(|e| Reason::ConfigInvalid.err(format!("configuration error: {e}")))?;
     let mut report = sources.to_string();
     if !report.is_empty() {
         report.push('\n');
     }
-    let keys = keys(config, &plan.accounts, |_| true)
-        .map_err(|error| Reason::CredentialUnavailable.err(error))?;
+    let keys = keys(config, &plan.accounts, |_| true).reason(Reason::CredentialUnavailable)?;
     let missing = unavailable(&plan, &keys);
     for name in &missing {
         if plan.model.as_deref().is_some_and(|alias| {
             plan.route(alias)
                 .is_ok_and(|(model, _)| &model.account == name)
         }) {
-            return Err(Reason::CredentialUnavailable.err(format!(
+            return Reason::CredentialUnavailable.fail(format!(
                 "required account {name} has no credential. Set its configured source and reapply."
-            )));
+            ));
         }
-        writeln!(
+        let _ = writeln!(
             report,
             "Optional account {name} unavailable: set its configured credential and reapply."
-        )
-        .unwrap();
+        );
     }
     omit_accounts(&mut plan, &missing);
     bind(&mut plan, previous)?;
@@ -767,11 +740,14 @@ pub fn overlay_sources(
     let local = config.join("projects");
     let local_file = format!("{id}.toml");
     let local_label = format!("L6 projects/{local_file}");
-    let profile_selector = format!("profiles.{name}");
+    let profile_section = format!("profiles.{name}");
     let mut overlay = Overlay::default();
-    let (mut model_source, mut proxy_source) = (None, None);
+    let mut model_source = None;
+    let mut proxy_source = None;
     let mut asset_sources = AssetSources::new();
-    let invalid = |error: String| Reason::ProjectInvalidConfig.err(error);
+    let invalid = Reason::ProjectInvalidConfig;
+    let hint =
+        "Select a model, skills, prompts or rules in project selectors. Select a proxy only in L6.";
     for (dir, file, label, shared) in [
         (project, ".pryce.toml", "L5 .pryce.toml", true),
         (
@@ -781,20 +757,15 @@ pub fn overlay_sources(
             false,
         ),
     ] {
-        let Some(mut layer) = config::read_toml::<Project>(
-            dir,
-            file,
-            label,
-            "Select a model, skills, prompts or rules in project selectors. Select a proxy only in L6.",
-        )
-        .map_err(|mut failure| {
-            failure.reason = if failure.reason == Reason::ConfigUnreadable {
-                Reason::ProjectUnreadable
-            } else {
-                Reason::ProjectInvalidConfig
-            };
-            failure
-        })?
+        let Some(mut layer) =
+            config::read_toml::<Project>(dir, file, label, hint).map_err(|mut failure| {
+                failure.reason = if failure.reason == Reason::ConfigUnreadable {
+                    Reason::ProjectUnreadable
+                } else {
+                    invalid
+                };
+                failure
+            })?
         else {
             continue;
         };
@@ -804,54 +775,50 @@ pub fn overlay_sources(
                 .chain(layer.profiles.values())
                 .any(|choice| choice.proxy.is_some())
         {
-            return Err(Reason::ProjectInvalidConfig.err(
-                "proxy selection is unsupported in L5 .pryce.toml. Move it to the L6 local project file.",
-            ));
+            return invalid.fail("proxy selection is unsupported in L5 .pryce.toml. Move it to the L6 local project file.");
         }
-        for (selector, choice) in [
+        for (section, choice) in [
             ("common", layer.common),
             ("hosts.pi", layer.hosts.pi),
             (
-                profile_selector.as_str(),
+                profile_section.as_str(),
                 layer.profiles.remove(name).unwrap_or_default(),
             ),
         ] {
-            let source = format!("{label} [{selector}]");
+            let source = format!("{label} [{section}]");
+            let lists = [
+                ("skills", choice.skills),
+                ("prompts", choice.prompts),
+                ("rules", choice.rules),
+            ];
             select_assets(
                 &mut overlay.assets,
                 &mut asset_sources,
-                [
-                    ("skills", choice.skills),
-                    ("prompts", choice.prompts),
-                    ("rules", choice.rules),
-                ],
+                lists,
                 &source,
                 Some(&plan.assets),
             )
-            .map_err(invalid)?;
+            .reason(invalid)?;
             if let Some(proxy) = choice.proxy {
-                check_proxy_choice(&plan.proxies, &proxy, &source, false).map_err(invalid)?;
+                check_proxy_choice(&plan.proxies, &proxy, &source, false).reason(invalid)?;
                 proxy_source = Some(source.clone());
                 overlay.proxy = Some(proxy);
             }
             if let Some(alias) = choice.model {
-                let base = plan.model.as_deref().ok_or_else(|| {
-                    Reason::ProjectInvalidConfig.err(format!(
-                        "{source} cannot select a model without a Profile default. Set the Profile model first."
-                    ))
-                })?;
+                let base = plan.model.as_deref().or_fail(
+                    invalid,
+                    format!("{source} cannot select a model without a Profile default. Set the Profile model first."),
+                )?;
                 let hint = format!(
-                    "Set the model per Profile, for example in [{profile_selector}]. Remove any incompatible [common] or [hosts.pi] selection."
+                    "Set the model per Profile, for example in [{profile_section}]. Remove any incompatible [common] or [hosts.pi] selection."
                 );
                 let (model, _) = plan.route(&alias).map_err(|_| {
-                    Reason::ProjectInvalidConfig.err(format!(
+                    invalid.err(format!(
                         "{source} selects a model that is not enabled. {hint}"
                     ))
                 })?;
-                if model.account != plan.route(base).map_err(invalid)?.0.account {
-                    return Err(Reason::ProjectInvalidConfig.err(format!(
-                        "{source} must select a model from the same account as the Profile default. {hint}"
-                    )));
+                if model.account != plan.route(base).reason(invalid)?.0.account {
+                    return invalid.fail(format!("{source} must select a model from the same account as the Profile default. {hint}"));
                 }
                 model_source = Some(source);
                 overlay.selection = Some(alias);
