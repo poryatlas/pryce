@@ -8,7 +8,7 @@ No tagged release yet. The four management commands support Linux/WSL2 Pi Profil
 
 M1.4 adds the offline Starter, passive assets and limited Pi model compatibility. The Markdown Skills and the T3 Code Playbook also work independently of the binary. The [M1.4 record](#m14--load-assets-and-check-t3-code-settings) lists targeted offline regression tests, WSL2 host checks and the synthetic settings exercise.
 
-The M1.5 development candidate adds Profile listing, diagnostics and single-Profile recovery. Local offline checks and isolated WSL2 x86_64 Pi and T3 Code runs passed. [M1.5 verification record](#m15--diagnose-recover-and-release).
+M1.5 is merged on `main` ([PR #1](https://github.com/poryatlas/pryce/pull/1), `2e2d9e8`), adding Profile listing, diagnostics and single-Profile recovery. Local offline checks, isolated WSL2 x86_64 runs and remote Linux CI ([Run #53159166761](https://github.com/poryatlas/pryce/actions/runs/53159166761)) passed. [M1.5 verification record](#m15--diagnose-recover-and-release).
 
 ## Platform strategy
 
@@ -25,8 +25,8 @@ Linux and WSL2 are the daily targets through v0.3. Keep path handling, argument 
 
 | Version | User outcome | Status |
 | --- | --- | --- |
-| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.5 has local offline and isolated WSL2 x86_64 evidence for diagnostics, recovery and Pi and T3 RPC. |
-| v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Planned after M1 |
+| v0.1 · M1 | Use Pi Profiles daily from a terminal and T3 Code, with read-only checks and setup guidance for multiple providers | M1.1–M1.5 merged on `main` (PR #1); local offline, isolated WSL2 x86_64 and remote Linux CI passed; native Linux and ARM64 execution pending. |
+| v0.2 · M2 | Reuse the configuration and global asset library with OMP and DSH | Next, starting with the pre-M2 P0 production Rust reduction |
 | v0.3 · P1 | Opt into lifecycle tracking, process inspection and usage summaries | Planned after M2 |
 | v0.4 · M4 | Move the same base configuration to native macOS and Windows | Planned after M2, scheduled after v0.3, independent of optional readers |
 | v1.0 | Install a verified standalone release with stable configuration and recovery instructions | Planned after P0 parity |
@@ -44,7 +44,7 @@ Ship in five testable steps. Each step retains the previous checks. Protect nati
 - [x] **WSL2 direct Pi RPC** — Pi 1.10.0 with `--mode rpc --no-session --offline` replies successfully to `get_state` and `get_available_models`. Stderr contains only the no-model warning.
 - [x] **WSL2 T3 discovery and fresh RPC** — On WSL2 x86_64, T3 Code 0.1.18 used the absolute `pi-work` path to launch Pi 1.12.0 through Pryce. The isolated run discovered one test model and streamed the expected reply on the first attempt in a fresh native Pi RPC session using a loopback-only endpoint. `pryce clean` preserved session history. [T3 Code live check](T3_CODE.md#use-the-pi-launcher).
 - [ ] **Native Linux** — Record native host verification separately.
-- [ ] **Remote CI** — Record the result for this candidate.
+- [x] **Remote CI** — Passed on GitHub Actions Linux CI for [PR #1](https://github.com/poryatlas/pryce/pull/1) and `main` ([Run #53159166761](https://github.com/poryatlas/pryce/actions/runs/53159166761), `2e2d9e8`).
 
 #### M1.2 · Isolate accounts and concurrent projects
 
@@ -102,7 +102,8 @@ Local timing on WSL2 x86_64 used a release-mode build, a fake host and loopback 
 - **WSL2 x86_64 live cloud smoke test** — In an isolated temporary directory with no caller proxy or API key environment variables, the candidate launched Pi 1.12.0 through a configured HTTP proxy to a live OpenAI cloud endpoint in both explicit `openai-completions` (`mode = "secret"` with `thinkingLevelMap` and `--no-tools`) and native Pi (`mode = "native"` with default tools enabled) modes. Both received the expected reply without plaintext credential leaks in outputs or `models.json`, and undo and clean preserved the resulting native session files and isolated native auth before temporary test files were destroyed.
 - **Local performance** — A release build on WSL2 x86_64 used a fake host, loopback probes and paired subprocess timings. Native dispatch added an estimated 1.591 ms p50 and 2.032 ms p95 over direct fake-host invocation across 1,000 warm pairs. The explicit account, helper and TCP scenario added 6.737 ms p50 and 7.116 ms p95 over its direct baseline across 150 pairs.
 - **Rust budget** — The independent count matched the group sum of 7,749 production lines. Commands, configuration and paths used 2,418 lines, the Profile lifecycle used 4,883 and Pi used 448 of its 450. The total is 1 line below the M1.5 ceiling, 749 above the P0 advisory target and 251 below the P0 hard ceiling. [Production budget](DESIGN.md#production-budget).
-- **Verification limits** — The ARM64 Linux all-target cross-check passed. Independent native Linux and ARM64 execution and remote CI were outside this local verification.
+- **Remote Linux CI** — [PR #1](https://github.com/poryatlas/pryce/pull/1) ([Run #53156370650](https://github.com/poryatlas/pryce/actions/runs/53156370650)) and `main` merge commit `2e2d9e8` ([Run #53159166761](https://github.com/poryatlas/pryce/actions/runs/53159166761)) passed `scripts/check-p0-lines.sh`, `cargo fmt --check`, strict Clippy and all 216 tests on `ubuntu-latest`.
+- **Verification limits** — The ARM64 Linux all-target cross-check passed. Independent native non-WSL2 Linux and ARM64 runtime execution were outside this verification.
 
 ### v0.2 · M2 · Three hosts and the shared library
 

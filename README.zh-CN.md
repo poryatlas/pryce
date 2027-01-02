@@ -28,7 +28,7 @@
   <img src="assets/banners/pryce.png" width="100%" alt="Pryce · 卡吉雪夜石台上，坐轮椅的古柳老人靛蓝木刻剪影持杖驱动三具半透明冰雕（姐姐蓝与弟弟银追逐蹦跳的信使鸟冰雕），身旁卧着冰霜换色小山猪">
 </p>
 
-> **M1.5 开发候选版** — Linux 和 WSL2 上的 Pi Profile 新增只读列举、诊断、JSON 报告及单 Profile 恢复。本候选版通过了 216 项本地离线测试、另行执行的 14 项故障注入检查，以及 WSL2 x86_64 上隔离的 Pi、T3 Code、在线 npm 安装、HTTPS CONNECT 代理、PATH 遮蔽和真实 OpenAI 云端冒烟实测。原生 Linux、ARM64 运行与远端 CI 另行验证。[M1.5 验证记录](docs/ROADMAP.md#m15--diagnose-recover-and-release)。
+> **M1.5 已合入 `main`（`0.1.0-dev`）** — Linux 和 WSL2 上的 Pi Profile 已包含只读列举、诊断、JSON 报告及单 Profile 恢复。该基线通过 [PR #1](https://github.com/poryatlas/pryce/pull/1) 合并，已通过远端 Linux CI（216 项测试、格式检查、严格 Clippy 与 P0 行数限制）、另行执行的 14 项故障注入检查，以及 WSL2 x86_64 上隔离的 Pi、T3 Code、在线 npm 安装、HTTPS CONNECT 代理、PATH 遮蔽和真实 OpenAI 云端冒烟实测。原生非 WSL2 Linux 与 ARM64 实机运行仍另行跟踪。[M1.5 验证记录](docs/ROADMAP.md#m15--diagnose-recover-and-release)。
 >
 > M1.4 在 WSL2 x86_64 上验证了仅用 Pryce 二进制启用 Starter、通过 Pi RPC 使用项目资产和原生 MCP，以及独立的 T3 Code 回环 RPC 会话。另用两轮合成设置审计检验了只读指导流程。[M1.4 验证记录](docs/ROADMAP.md#m14--load-assets-and-check-t3-code-settings)。
 >
